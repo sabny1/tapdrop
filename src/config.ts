@@ -32,7 +32,11 @@ export const JUPITER_BASE_URL =
   process.env.EXPO_PUBLIC_JUPITER_BASE_URL || 'https://api.jup.ag/swap/v1';
 export const JUPITER_API_KEY = process.env.EXPO_PUBLIC_JUPITER_API_KEY || '';
 
-export const COINGECKO_BASE_URL = 'https://api.coingecko.com/api/v3';
+// CoinGecko punya dua server: key gratis (Demo) di api.coingecko.com, key Pro (berbayar
+// atau dari program hackathon) di pro-api.coingecko.com. Jenis key dideteksi otomatis
+// di coingecko.ts, jadi cukup isi EXPO_PUBLIC_COINGECKO_API_KEY.
+export const COINGECKO_DEMO_URL = 'https://api.coingecko.com/api/v3';
+export const COINGECKO_PRO_URL = 'https://pro-api.coingecko.com/api/v3';
 export const COINGECKO_API_KEY = process.env.EXPO_PUBLIC_COINGECKO_API_KEY || '';
 
 /** Mata uang lokal yang ditampilkan ke pembeli, kode CoinGecko (sgd, eur, jpy, usd, ...). */
