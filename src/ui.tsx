@@ -1,94 +1,737 @@
-import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Image,
+  Pressable,
+  StyleProp,
+  StyleSheet,
+  Text,
+  View,
+  ViewStyle,
+} from 'react-native';
 
+// Semua UI hanya memakai komponen bawaan React Native (tanpa library native baru),
+// jadi perubahan tampilan langsung muncul lewat Fast Refresh tanpa build ulang.
+
+// Gaya "dark glass" monokrom: latar hitam berkilau, permukaan kaca gelap tembus pandang,
+// teks putih, tombol utama pil putih.
 export const colors = {
-  bg: '#0B0B10',
-  card: '#16161F',
-  border: '#2A2A38',
-  text: '#F2F2F7',
-  muted: '#9A9AAE',
-  accent: '#14F195',
-  accentText: '#0B0B10',
-  danger: '#FF5C7A',
+  bg: '#08080A',
+  surface: 'rgba(255,255,255,0.06)',
+  surfaceStrong: 'rgba(255,255,255,0.10)',
+  surface2: 'rgba(255,255,255,0.07)',
+  border: 'rgba(255,255,255,0.10)',
+  borderStrong: 'rgba(255,255,255,0.22)',
+  hairline: 'rgba(255,255,255,0.08)',
+  pressed: 'rgba(255,255,255,0.16)',
+  badge: '#151518',
+  text: '#F5F5F7',
+  muted: '#8E8E93',
+  faint: '#5C5C62',
+  ink: '#F5F5F7', // isi tombol utama (pil putih)
+  inkText: '#0A0A0B', // teks di atas tombol utama
+  positive: '#30D158',
+  positiveSoft: 'rgba(48,209,88,0.14)',
+  danger: '#FF6961',
+  dangerSoft: 'rgba(255,69,58,0.14)',
+  warn: '#FFD60A',
+  warnSoft: 'rgba(255,214,10,0.12)',
+  purple: '#C4A7FF',
+  purpleSoft: 'rgba(196,167,255,0.14)',
 };
+
+export const radius = { sm: 14, md: 20, lg: 28, pill: 999 };
+
+/* ---------- Latar gelap berkilau (dibuat oleh scripts/gen-bg.mjs) ---------- */
+
+const BG_IMAGE = require('../assets/bg-glass.png');
+
+// Image dari require() otomatis diberi width/height sesuai ukuran file (270x600 dp),
+// yang mengalahkan left/right/bottom absoluteFill. Jadi bungkus dengan View absoluteFill
+// dan regangkan gambarnya 100% terhadap View itu.
+export function Backdrop() {
+  return (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }]}>
+      <Image source={BG_IMAGE} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
+    </View>
+  );
+}
+
+/** Lapisan kaca gelap. Tanpa elevation: Android menggambar bayangan elevation
+ * tembus ke permukaan transparan sehingga terlihat kotor. */
+export const glass = {
+  backgroundColor: colors.surface,
+  borderWidth: 1,
+  borderColor: colors.border,
+} as const;
+
+/* ---------- Tombol pil dengan efek tekan ---------- */
 
 export function Button(props: {
   title: string;
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
-  variant?: 'primary' | 'secondary';
+  variant?: 'primary' | 'secondary' | 'ghost';
+  style?: StyleProp<ViewStyle>;
 }) {
-  const primary = props.variant !== 'secondary';
+  const scale = useState(() => new Animated.Value(1))[0];
+  const variant = props.variant ?? 'primary';
   const disabled = props.disabled || props.loading;
+  const animate = (to: number) =>
+    Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 40, bounciness: 6 }).start();
+
+  // Tombol utama nonaktif: kaca redup, bukan putih transparan yang terlihat abu kotor.
+  const primaryOff = variant === 'primary' && props.disabled && !props.loading;
+  const bg = primaryOff
+    ? colors.surfaceStrong
+    : variant === 'primary'
+      ? colors.ink
+      : variant === 'secondary'
+        ? colors.surface
+        : 'transparent';
+  const fg = primaryOff
+    ? colors.faint
+    : variant === 'primary'
+      ? colors.inkText
+      : variant === 'ghost'
+        ? colors.muted
+        : colors.text;
+
+  return (
+    <Animated.View style={[{ transform: [{ scale }] }, props.style]}>
+      <Pressable
+        onPress={props.onPress}
+        disabled={disabled}
+        onPressIn={() => animate(0.97)}
+        onPressOut={() => animate(1)}
+        style={[
+          s.button,
+          { backgroundColor: bg },
+          (variant === 'secondary' || primaryOff) && { borderWidth: 1, borderColor: colors.border },
+          disabled && !primaryOff && { opacity: 0.45 },
+        ]}
+      >
+        {props.loading ? (
+          <ActivityIndicator color={fg} />
+        ) : (
+          <Text style={[s.buttonText, { color: fg }]}>{props.title}</Text>
+        )}
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/** Tombol kecil lonjong. `filled` = pil putih; default = kaca. */
+export function Chip(props: {
+  label: string;
+  onPress?: () => void;
+  filled?: boolean;
+  right?: string;
+  style?: StyleProp<ViewStyle>;
+}) {
   return (
     <Pressable
       onPress={props.onPress}
-      disabled={disabled}
+      disabled={!props.onPress}
       style={({ pressed }) => [
-        styles.button,
-        primary ? styles.buttonPrimary : styles.buttonSecondary,
-        (pressed || disabled) && { opacity: 0.6 },
+        s.chip,
+        props.filled ? { backgroundColor: colors.ink } : glass,
+        pressed && { opacity: 0.75 },
+        props.style,
       ]}
     >
-      {props.loading ? (
-        <ActivityIndicator color={primary ? colors.accentText : colors.text} />
-      ) : (
-        <Text style={[styles.buttonText, { color: primary ? colors.accentText : colors.text }]}>
-          {props.title}
+      <Text style={[s.chipText, { color: props.filled ? colors.inkText : colors.text }]}>{props.label}</Text>
+      {props.right ? (
+        <Text style={[s.chipText, { color: props.filled ? '#55555A' : colors.muted, fontWeight: '500' }]}>
+          {props.right}
         </Text>
-      )}
+      ) : null}
     </Pressable>
   );
 }
 
-export function Card({ children }: { children: React.ReactNode }) {
-  return <View style={styles.card}>{children}</View>;
+/** Saklar dua pilihan berbentuk pil kaca (mis. Bayar | Terima). */
+export function Segmented<T extends string>(props: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <View style={[s.segmented, glass]}>
+      {props.options.map((o) => {
+        const active = o.value === props.value;
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() => props.onChange(o.value)}
+            style={[s.segment, active && { backgroundColor: colors.ink }]}
+          >
+            <Text style={[s.segmentText, { color: active ? colors.inkText : colors.muted }]}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
 }
 
-export function ErrorText({ message }: { message: string | null }) {
+/* ---------- Kontainer & teks ---------- */
+
+export function Card(props: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[s.card, props.style]}>{props.children}</View>;
+}
+
+export function SectionLabel({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <View style={s.sectionRow}>
+      <Text style={s.sectionLabel}>{children}</Text>
+      {right}
+    </View>
+  );
+}
+
+export function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <View style={s.row}>
+      <Text style={s.rowLabel}>{label}</Text>
+      <Text style={[s.rowValue, strong && { color: colors.text, fontWeight: '800' }]}>{value}</Text>
+    </View>
+  );
+}
+
+export function Divider() {
+  return <View style={{ height: 1, backgroundColor: colors.hairline, marginVertical: 2 }} />;
+}
+
+export function Pill({ label, tone = 'neutral' }: { label: string; tone?: 'neutral' | 'positive' | 'warn' | 'purple' }) {
+  const map = {
+    neutral: [colors.surface, colors.muted],
+    positive: [colors.positiveSoft, colors.positive],
+    warn: [colors.warnSoft, colors.warn],
+    purple: [colors.purpleSoft, colors.purple],
+  } as const;
+  const [bg, fg] = map[tone];
+  return (
+    <View style={[s.pill, { backgroundColor: bg }]}>
+      <View style={[s.pillDot, { backgroundColor: fg }]} />
+      <Text style={[s.pillText, { color: fg }]}>{label}</Text>
+    </View>
+  );
+}
+
+export function ErrorBanner({ message }: { message: string | null }) {
   if (!message) return null;
-  return <Text style={styles.error}>{message}</Text>;
+  return (
+    <View style={s.errorBanner}>
+      <Text style={s.errorIcon}>!</Text>
+      <Text style={s.errorText}>{message}</Text>
+    </View>
+  );
+}
+
+/** Lingkaran berisi huruf depan, dipakai untuk merchant dan token. */
+export function Avatar({ label, size = 44, color = colors.surfaceStrong }: { label: string; size?: number; color?: string }) {
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: color,
+        borderWidth: 1,
+        borderColor: colors.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Text style={{ color: colors.text, fontWeight: '800', fontSize: size * 0.4 }}>
+        {label.trim().charAt(0).toUpperCase() || '?'}
+      </Text>
+    </View>
+  );
+}
+
+/** Angka besar dengan satuan kecil, mis. "4.50 USDC". */
+export function BigAmount({ value, unit, size = 52 }: { value: string; unit: string; size?: number }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 8 }}>
+      <Text
+        style={{ color: colors.text, fontSize: size, fontWeight: '700', letterSpacing: -1.5 }}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        {value}
+      </Text>
+      <Text style={{ color: colors.muted, fontSize: size * 0.34, fontWeight: '600', marginBottom: size * 0.15 }}>
+        {unit}
+      </Text>
+    </View>
+  );
+}
+
+/* ---------- Ikon kecil dari View biasa (tanpa library ikon) ---------- */
+
+export type IconName = 'usdc' | 'wallet' | 'coins' | 'link' | 'nfc' | 'net';
+
+export function MiniIcon({ name, size = 38 }: { name: IconName; size?: number }) {
+  const line = colors.text;
+  let inner: React.ReactNode = null;
+  switch (name) {
+    case 'usdc':
+      inner = (
+        <View style={[s.iconCircle, { borderColor: line }]}>
+          <Text style={{ color: line, fontSize: 10, fontWeight: '900', lineHeight: 12 }}>$</Text>
+        </View>
+      );
+      break;
+    case 'wallet':
+      inner = (
+        <View style={{ width: 18, height: 14, borderRadius: 4, borderWidth: 1.5, borderColor: line, justifyContent: 'center', alignItems: 'flex-end', paddingRight: 2 }}>
+          <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: line }} />
+        </View>
+      );
+      break;
+    case 'coins':
+      inner = (
+        <View style={{ width: 20, height: 16 }}>
+          <View style={[s.iconCircleSm, { borderColor: line, left: 0, top: 3 }]} />
+          <View style={[s.iconCircleSm, { borderColor: line, left: 7, top: 0, backgroundColor: colors.badge }]} />
+        </View>
+      );
+      break;
+    case 'link':
+      inner = (
+        <View style={{ width: 18, height: 18 }}>
+          <View style={{ position: 'absolute', left: 0, top: 4, width: 12, height: 14, borderRadius: 3, borderWidth: 1.5, borderColor: line }} />
+          <View style={{ position: 'absolute', left: 5, top: 0, width: 12, height: 14, borderRadius: 3, borderWidth: 1.5, borderColor: line, backgroundColor: colors.badge }} />
+        </View>
+      );
+      break;
+    case 'net':
+      inner = (
+        <View style={[s.iconCircle, { borderColor: line, width: 18, height: 18, borderRadius: 9 }]}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: line }} />
+        </View>
+      );
+      break;
+    case 'nfc':
+      inner = <NfcGlyph size={22} color={line} />;
+      break;
+  }
+  return (
+    <View style={[s.miniIcon, { width: size, height: size, borderRadius: size * 0.32 }]}>{inner}</View>
+  );
+}
+
+/** Baris daftar di dalam kartu kaca: ikon, judul, keterangan, nilai, panah. */
+export function ListRow(props: {
+  icon: IconName;
+  title: string;
+  subtitle?: string;
+  value?: string;
+  onPress?: () => void;
+  highlight?: boolean;
+  chevron?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={!props.onPress}
+      style={({ pressed }) => [s.listRow, props.highlight && s.listRowHi, pressed && { backgroundColor: colors.pressed }]}
+    >
+      <MiniIcon name={props.icon} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={s.listTitle}>{props.title}</Text>
+        {props.subtitle ? <Text style={s.listSub}>{props.subtitle}</Text> : null}
+      </View>
+      {props.value ? (
+        <Text style={[s.listValue, props.highlight && { fontSize: 20, fontWeight: '700', color: colors.text }]}>
+          {props.value}
+        </Text>
+      ) : null}
+      {props.chevron ? <Text style={s.chevron}>›</Text> : null}
+    </Pressable>
+  );
+}
+
+/* ---------- Keypad angka ---------- */
+
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'];
+
+/** Mengubah string nominal sesuai tombol keypad. Maks. `decimals` angka desimal. */
+export function applyKey(current: string, key: string, decimals = 6): string {
+  if (key === '⌫') return current.slice(0, -1);
+  if (key === '.') {
+    if (current.includes('.')) return current;
+    return current === '' ? '0.' : current + '.';
+  }
+  if (current === '0') return key;
+  const [, frac] = current.split('.');
+  if (frac !== undefined && frac.length >= decimals) return current;
+  if (current.replace('.', '').length >= 9) return current;
+  return current + key;
+}
+
+export function Keypad({ onKey }: { onKey: (key: string) => void }) {
+  return (
+    <View style={s.keypad}>
+      {KEYS.map((k) => (
+        <Pressable
+          key={k}
+          onPress={() => onKey(k)}
+          style={({ pressed }) => [
+            s.key,
+            k === '⌫' && { backgroundColor: 'transparent', borderColor: 'transparent' },
+            pressed && { backgroundColor: colors.pressed },
+          ]}
+        >
+          <Text style={[s.keyText, k === '⌫' && { fontSize: 22 }]}>{k}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/* ---------- Ikon NFC (gelombang) dari View biasa ---------- */
+
+export function NfcGlyph({ size = 64, color = colors.text }: { size?: number; color?: string }) {
+  const arcs = [0.35, 0.62, 0.9];
+  // Digeser 0.16 x size ke kiri supaya titik + busur terlihat di tengah (sama dengan logo splash).
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        alignItems: 'center',
+        justifyContent: 'center',
+        transform: [{ translateX: -size * 0.16 }],
+      }}
+    >
+      {arcs.map((f, i) => (
+        <View
+          key={i}
+          style={{
+            position: 'absolute',
+            width: size * f,
+            height: size * f,
+            borderRadius: (size * f) / 2,
+            borderWidth: Math.max(1.5, size * 0.06),
+            borderColor: color,
+            borderLeftColor: 'transparent',
+            borderTopColor: 'transparent',
+            borderBottomColor: 'transparent',
+            opacity: 1 - i * 0.2,
+          }}
+        />
+      ))}
+      <View
+        style={{
+          width: size * 0.14,
+          height: size * 0.14,
+          borderRadius: size,
+          backgroundColor: color,
+          marginRight: size * 0.12,
+        }}
+      />
+    </View>
+  );
+}
+
+/** Badge logo TapPay: lingkaran gelap dengan cincin terang + gelombang NFC putih. */
+export function LogoBadge({ size = 64 }: { size?: number }) {
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: colors.badge,
+        borderWidth: 1.5,
+        borderColor: colors.borderStrong,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <NfcGlyph size={size * 0.44} />
+    </View>
+  );
+}
+
+/* ---------- Lingkaran tap dengan gelombang berdenyut ---------- */
+
+export function TapTarget(props: {
+  active: boolean;
+  onPress?: () => void;
+  size?: number;
+  label: string;
+  sublabel?: string;
+}) {
+  const size = props.size ?? 150;
+  const rings = useState(() => [0, 1, 2].map(() => new Animated.Value(0)))[0];
+  const breathe = useState(() => new Animated.Value(0))[0];
+
+  useEffect(() => {
+    const loops = rings.map((v, i) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(i * (props.active ? 450 : 900)),
+          Animated.timing(v, {
+            toValue: 1,
+            duration: props.active ? 1400 : 2600,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(v, { toValue: 0, duration: 0, useNativeDriver: true }),
+        ]),
+      ),
+    );
+    const breath = Animated.loop(
+      Animated.sequence([
+        Animated.timing(breathe, { toValue: 1, duration: 1300, useNativeDriver: true }),
+        Animated.timing(breathe, { toValue: 0, duration: 1300, useNativeDriver: true }),
+      ]),
+    );
+    loops.forEach((l) => l.start());
+    breath.start();
+    return () => {
+      loops.forEach((l) => l.stop());
+      breath.stop();
+      rings.forEach((r) => r.setValue(0));
+    };
+  }, [props.active, rings, breathe]);
+
+  const coreScale = breathe.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
+
+  return (
+    <View style={{ alignItems: 'center', gap: 16 }}>
+      <View style={{ width: size * 1.8, height: size * 1.8, alignItems: 'center', justifyContent: 'center' }}>
+        {rings.map((v, i) => (
+          <Animated.View
+            key={i}
+            style={{
+              position: 'absolute',
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              borderWidth: 1,
+              borderColor: colors.text,
+              opacity: v.interpolate({ inputRange: [0, 1], outputRange: [props.active ? 0.5 : 0.3, 0] }),
+              transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.8] }) }],
+            }}
+          />
+        ))}
+        <Animated.View style={{ transform: [{ scale: coreScale }] }}>
+          <Pressable
+            onPress={props.onPress}
+            disabled={!props.onPress}
+            style={({ pressed }) => [
+              {
+                width: size,
+                height: size,
+                borderRadius: size / 2,
+                backgroundColor: colors.badge,
+                borderWidth: 1.5,
+                borderColor: colors.borderStrong,
+                alignItems: 'center',
+                justifyContent: 'center',
+              },
+              pressed && { opacity: 0.85 },
+            ]}
+          >
+            <NfcGlyph size={size * 0.42} />
+          </Pressable>
+        </Animated.View>
+      </View>
+      <View style={{ alignItems: 'center', gap: 6 }}>
+        <Text style={s.tapLabel}>{props.label}</Text>
+        {props.sublabel ? <Text style={s.tapSublabel}>{props.sublabel}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
+/* ---------- Tanda sukses dengan animasi pop ---------- */
+
+export function SuccessMark({ size = 92 }: { size?: number }) {
+  const pop = useState(() => new Animated.Value(0))[0];
+  const ring = useState(() => new Animated.Value(0))[0];
+  useEffect(() => {
+    Animated.parallel([
+      Animated.spring(pop, { toValue: 1, useNativeDriver: true, bounciness: 14, speed: 8 }),
+      Animated.timing(ring, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+    ]).start();
+  }, [pop, ring]);
+  return (
+    <View style={{ width: size * 1.8, height: size * 1.8, alignItems: 'center', justifyContent: 'center' }}>
+      <Animated.View
+        style={{
+          position: 'absolute',
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          borderWidth: 1.5,
+          borderColor: colors.text,
+          opacity: ring.interpolate({ inputRange: [0, 1], outputRange: [0.7, 0] }),
+          transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 1.8] }) }],
+        }}
+      />
+      <Animated.View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: colors.ink,
+          alignItems: 'center',
+          justifyContent: 'center',
+          transform: [{ scale: pop }],
+        }}
+      >
+        <Text style={{ color: colors.inkText, fontSize: size * 0.48, fontWeight: '900' }}>✓</Text>
+      </Animated.View>
+    </View>
+  );
+}
+
+/* ---------- Gaya bersama ---------- */
+
+export function shortAddress(a: string) {
+  return `${a.slice(0, 4)}…${a.slice(-4)}`;
 }
 
 export const styles = StyleSheet.create({
-  screen: { padding: 16, gap: 12 },
-  title: { color: colors.text, fontSize: 22, fontWeight: '700' },
-  label: { color: colors.muted, fontSize: 13 },
-  value: { color: colors.text, fontSize: 16 },
-  big: { color: colors.text, fontSize: 34, fontWeight: '800' },
-  card: {
-    backgroundColor: colors.card,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 14,
-    gap: 6,
-  },
-  input: {
-    backgroundColor: colors.card,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 10,
+  screen: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 28, gap: 14 },
+  center: { alignItems: 'center' },
+  hero: {
     color: colors.text,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
+    fontSize: 32,
+    lineHeight: 38,
+    fontWeight: '700',
+    letterSpacing: -0.9,
+    textAlign: 'center',
   },
-  button: { borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  buttonPrimary: { backgroundColor: colors.accent },
-  buttonSecondary: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-  buttonText: { fontSize: 16, fontWeight: '700' },
-  error: { color: colors.danger, fontSize: 14 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  tokenRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 10,
+  heroLeft: { color: colors.text, fontSize: 32, lineHeight: 38, fontWeight: '700', letterSpacing: -0.9 },
+  title: { color: colors.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.4 },
+  subtitle: { color: colors.muted, fontSize: 15, lineHeight: 21 },
+  label: { color: colors.muted, fontSize: 13 },
+  value: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  input: {
+    backgroundColor: colors.surface2,
     borderWidth: 1,
     borderColor: colors.border,
+    borderRadius: radius.md,
+    color: colors.text,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    fontSize: 15,
   },
-  tokenRowActive: { borderColor: colors.accent },
+  mono: { color: colors.muted, fontSize: 12, fontFamily: 'monospace' },
+});
+
+const s = StyleSheet.create({
+  button: {
+    borderRadius: radius.pill,
+    paddingVertical: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonText: { fontSize: 16, fontWeight: '700', letterSpacing: 0.2 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    alignSelf: 'flex-start',
+  },
+  chipText: { fontSize: 13, fontWeight: '700' },
+  segmented: { flexDirection: 'row', padding: 4, borderRadius: radius.pill, gap: 4 },
+  segment: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.pill },
+  segmentText: { fontSize: 13, fontWeight: '700' },
+  card: {
+    ...glass,
+    borderRadius: radius.lg,
+    padding: 18,
+    gap: 12,
+  },
+  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
+  sectionLabel: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  rowLabel: { color: colors.muted, fontSize: 14 },
+  rowValue: { color: colors.muted, fontSize: 14, flexShrink: 1, textAlign: 'right' },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    alignSelf: 'flex-start',
+  },
+  pillDot: { width: 6, height: 6, borderRadius: 3 },
+  pillText: { fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.6 },
+  errorBanner: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'flex-start',
+    backgroundColor: colors.dangerSoft,
+    borderRadius: radius.md,
+    padding: 14,
+  },
+  errorIcon: {
+    color: colors.inkText,
+    backgroundColor: colors.danger,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    textAlign: 'center',
+    fontWeight: '900',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  errorText: { color: colors.danger, fontSize: 14, flex: 1, lineHeight: 20 },
+  miniIcon: {
+    backgroundColor: colors.badge,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconCircle: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconCircleSm: { position: 'absolute', width: 13, height: 13, borderRadius: 7, borderWidth: 1.5 },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: radius.md,
+  },
+  listRowHi: { backgroundColor: colors.surfaceStrong, paddingVertical: 16 },
+  listTitle: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  listSub: { color: colors.muted, fontSize: 13 },
+  listValue: { color: colors.muted, fontSize: 14, fontWeight: '500' },
+  chevron: { color: colors.faint, fontSize: 24, marginTop: -3 },
+  keypad: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
+  key: {
+    width: '31.5%',
+    paddingVertical: 14,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface2,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    alignItems: 'center',
+  },
+  keyText: { color: colors.text, fontSize: 22, fontWeight: '500' },
+  tapLabel: { color: colors.text, fontSize: 20, fontWeight: '700' },
+  tapSublabel: { color: colors.muted, fontSize: 14, textAlign: 'center', maxWidth: 270, lineHeight: 20 },
 });
