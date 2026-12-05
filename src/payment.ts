@@ -90,39 +90,39 @@ export async function preparePayment(
   amountOverride?: string,
 ): Promise<PaymentPlan> {
   if (!request.splToken || !request.splToken.equals(USDC_MINT)) {
-    throw new Error('Merchant ini tidak meminta USDC. App ini baru mendukung tagihan USDC.');
+    throw new Error('This merchant isn’t asking for USDC. Only USDC invoices are supported for now.');
   }
   const amount = request.amount ?? amountOverride;
-  if (!amount) throw new Error('Isi dulu nominalnya.');
+  if (!amount) throw new Error('Enter an amount first.');
   const usdcUnits = toBaseUnits(amount, USDC_DECIMALS);
-  if (usdcUnits <= 0n) throw new Error('Nominal harus lebih dari 0.');
+  if (usdcUnits <= 0n) throw new Error('The amount must be greater than 0.');
 
   // Bayar langsung pakai USDC: tidak perlu swap.
   if (payWith.mint === USDC_MINT.toBase58()) {
-    if (payWith.uiAmount < Number(amount)) throw new Error('Saldo USDC tidak cukup.');
+    if (payWith.uiAmount < Number(amount)) throw new Error('Not enough USDC.');
     return { request, amount, usdcUnits, payWith, maxInputUi: Number(amount) };
   }
 
   if (!SWAP_ENABLED) {
-    throw new Error('Di devnet cuma bisa bayar pakai USDC. Swap token aktif di mainnet.');
+    throw new Error('On devnet you can only pay with USDC. Token swaps work on mainnet.');
   }
 
   // Cek 1: CoinGecko, apakah token ini cukup likuid?
   const liquidity = await checkTokenLiquidity(payWith.mint);
-  if (!liquidity.ok) throw new Error(`${payWith.symbol} ditolak: ${liquidity.reason}`);
+  if (!liquidity.ok) throw new Error(`${payWith.symbol} not accepted: ${liquidity.reason}`);
 
   // Cek 2: Jupiter, apakah swap senilai ini dampak harganya wajar?
   const quote = await quoteExactOut(payWith.mint, USDC_MINT.toBase58(), usdcUnits);
   const priceImpact = Number(quote.priceImpactPct);
   if (priceImpact > MAX_PRICE_IMPACT) {
     throw new Error(
-      `${payWith.symbol} ditolak: dampak harga ${(priceImpact * 100).toFixed(2)}%, terlalu besar.`,
+      `${payWith.symbol} not accepted: ${(priceImpact * 100).toFixed(2)}% price impact is too high.`,
     );
   }
 
   const maxInputUi = Number(quote.otherAmountThreshold) / 10 ** payWith.decimals;
   if (maxInputUi > payWith.uiAmount) {
-    throw new Error(`Saldo ${payWith.symbol} tidak cukup (butuh ±${maxInputUi.toFixed(6)}).`);
+    throw new Error(`Not enough ${payWith.symbol} (need ~${maxInputUi.toFixed(6)}).`);
   }
 
   return { request, amount, usdcUnits, payWith, maxInputUi, quote, priceImpact };
@@ -186,17 +186,26 @@ export async function buildPaymentTransaction(
     instructions = [createMerchantAta, transfer];
   }
 
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  // Slot saat blockhash diambil ikut dikembalikan: wallet butuh ini sebagai minContextSlot.
+  const {
+    context: { slot: minContextSlot },
+    value: { blockhash, lastValidBlockHeight },
+  } = await connection.getLatestBlockhashAndContext('confirmed');
   const message = new TransactionMessage({
     payerKey: payer,
     recentBlockhash: blockhash,
     instructions,
   }).compileToV0Message(lookupTables);
 
-  return { transaction: new VersionedTransaction(message), blockhash, lastValidBlockHeight };
+  return {
+    transaction: new VersionedTransaction(message),
+    blockhash,
+    lastValidBlockHeight,
+    minContextSlot,
+  };
 }
 
 export function describePlan(plan: PaymentPlan): string {
   if (!plan.quote) return `${plan.amount} USDC`;
-  return `maks. ${plan.maxInputUi.toFixed(6)} ${plan.payWith.symbol} → ${plan.amount} USDC`;
+  return `max ${plan.maxInputUi.toFixed(6)} ${plan.payWith.symbol} → ${plan.amount} USDC`;
 }

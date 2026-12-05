@@ -40,5 +40,28 @@ yarn-error.*
 /ios
 /android
 
-# env
+# env: berisi API key, jangan di-commit. Daftar variabelnya ada di .env.example.
 .env
+.env.*
+!.env.example
+
+# hasil build lokal (gradle / eas build --local)
+*.apk
+*.aab
+*.ipa
+
+# kredensial signing: keystore dan password dari EAS lokal
+*.keystore
+credentials.json
+credentials/
+
+# log
+*.log
+
+# Windows & editor
+Thumbs.db
+Desktop.ini
+.idea/
+
+# pengaturan lokal Claude Code
+.claude/settings.local.json

@@ -1,153 +1,106 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
-import { Backdrop, LogoBadge, colors } from './ui';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import { useImage } from '@shopify/react-native-skia';
+import { GLASS, GLASS_END } from './effects/glassShader';
+import { GlassReveal, glassEffect } from './effects/GlassReveal';
+import { introLogoY, portalLayout } from './effects/portalShader';
+import { useEffectClock } from './effects/useEffectClock';
+import { LogoBadge, colors } from './ui';
 
-// Harus sama dengan "imageWidth" splash di app.json, supaya pergantian dari splash
-// native ke layar ini mulus: logo di posisi & ukuran yang sama, latar warna yang sama.
-const LOGO = 128;
-const DURATION = 1100; // lama progress bar terisi
+const SDF = require('../assets/logo-sdf.png');
+/** Detik logo ditahan setelah selesai muncul, sebelum masuk app. */
+const HOLD = 0.6;
+/** Lama layar intro memudar saat masuk app (ms). */
+export const INTRO_FADE_MS = 650;
 
 /**
- * Layar pembuka beranimasi (JS, tanpa library native): melanjutkan splash native,
- * lalu latar berubah ke gradasi, gelombang NFC berdenyut, nama + tagline naik,
- * progress bar terisi, dan seluruh layar memudar menampilkan app.
+ * Layar pembuka di atas latar portal (latar milik App, cincinnya sedang membingkai logo).
+ * Logo Tapdrop muncul lewat glass reveal, nama + tagline naik saat kaca melepas logo, lalu
+ * `onLeave` dipanggil: App menampilkan isinya sementara layar ini memudar, lalu `onDone`.
+ * Tap di mana saja untuk melewati. Kalau shader tidak tersedia, logo cukup muncul memudar.
  */
-export function IntroSplash({ onDone }: { onDone: () => void }) {
-  const [a] = useState(() => ({
-    solid: new Animated.Value(1), // latar polos (= splash native) yang memudar ke gradasi
-    pulse: new Animated.Value(0),
-    text: new Animated.Value(0),
-    progress: new Animated.Value(0),
-    fade: new Animated.Value(1),
-    rings: [0, 1, 2].map(() => new Animated.Value(0)),
-  }));
+export function IntroSplash(props: { leaving: boolean; onLeave: () => void; onDone: () => void }) {
+  const { leaving, onLeave, onDone } = props;
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [failed, setFailed] = useState(false);
+  const sdf = useImage(SDF, () => setFailed(true));
+  const useGlass = !!glassEffect && !failed;
+  const ready = size.w > 0 && (!useGlass || !!sdf);
+  const time = useEffectClock(ready, 60);
+
+  const text = useSharedValue(0);
+  const logo = useSharedValue(0);
+  const fade = useSharedValue(1);
 
   useEffect(() => {
-    const rings = Animated.loop(
-      Animated.stagger(
-        380,
-        a.rings.map((r) =>
-          Animated.sequence([
-            Animated.timing(r, { toValue: 1, duration: 1300, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-            Animated.timing(r, { toValue: 0, duration: 0, useNativeDriver: true }),
-          ]),
-        ),
-      ),
-    );
-    rings.start();
+    if (!ready) return;
+    const shown = useGlass ? GLASS_END : 0.8;
+    if (!useGlass) logo.value = withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) });
+    const textAt = useGlass ? GLASS.present - 0.15 : 0.3;
+    text.value = withDelay(textAt * 1000, withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) }));
+    const timer = setTimeout(onLeave, (shown + HOLD) * 1000);
+    return () => clearTimeout(timer);
+  }, [ready, useGlass, logo, text, onLeave]);
 
-    const intro = Animated.sequence([
-      Animated.parallel([
-        Animated.timing(a.solid, { toValue: 0, duration: 450, useNativeDriver: true }),
-        Animated.timing(a.pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-        Animated.timing(a.text, {
-          toValue: 1,
-          duration: 500,
-          delay: 200,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(a.progress, {
-          toValue: 1,
-          duration: DURATION,
-          delay: 200,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: false,
-        }),
-      ]),
-      Animated.timing(a.fade, { toValue: 0, duration: 320, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-    ]);
-    intro.start(({ finished }) => finished && onDone());
+  useEffect(() => {
+    if (!leaving) return;
+    fade.value = withTiming(0, { duration: INTRO_FADE_MS, easing: Easing.inOut(Easing.quad) });
+    const timer = setTimeout(onDone, INTRO_FADE_MS);
+    return () => clearTimeout(timer);
+  }, [leaving, fade, onDone]);
 
-    return () => {
-      rings.stop();
-      intro.stop();
-    };
-  }, [a, onDone]);
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
+  const textStyle = useAnimatedStyle(() => ({
+    opacity: text.value,
+    transform: [{ translateY: (1 - text.value) * 14 }],
+  }));
+  const logoStyle = useAnimatedStyle(() => ({
+    opacity: logo.value,
+    transform: [{ scale: 0.92 + 0.08 * logo.value }],
+  }));
 
-  const logoScale = a.pulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 1.07, 1] });
-  const textShift = a.text.interpolate({ inputRange: [0, 1], outputRange: [14, 0] });
-  const barWidth = a.progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
+  const { w, h } = size;
+  const cy = introLogoY(h);
+  const ring = portalLayout(0, w, h).r;
 
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, { opacity: a.fade }]}>
-      <Backdrop />
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg, opacity: a.solid }]} />
-
-      {/* Logo tepat di tengah layar, seperti splash native. */}
-      <View style={s.centerFill}>
-        <View style={s.logoWrap}>
-          {a.rings.map((r, i) => (
-            <Animated.View
-              key={i}
-              style={[
-                s.ring,
-                {
-                  opacity: r.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] }),
-                  transform: [{ scale: r.interpolate({ inputRange: [0, 1], outputRange: [1, 1.9] }) }],
-                },
-              ]}
-            />
-          ))}
-          <Animated.View style={{ transform: [{ scale: logoScale }] }}>
-            <LogoBadge size={LOGO} />
+    <Animated.View
+      style={[StyleSheet.absoluteFill, fadeStyle]}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        setSize((s) => (s.w === width && s.h === height ? s : { w: width, h: height }));
+      }}
+    >
+      <Pressable style={StyleSheet.absoluteFill} onPress={() => !leaving && onLeave()}>
+        {ready && useGlass && sdf ? (
+          <View style={[s.glass, { top: cy - w / 2 }]}>
+            <GlassReveal size={w} time={time} sdf={sdf} />
+          </View>
+        ) : null}
+        {ready && !useGlass ? (
+          <Animated.View style={[s.fallback, { top: cy - 64 }, logoStyle]}>
+            <LogoBadge size={128} />
           </Animated.View>
-        </View>
-      </View>
+        ) : null}
 
-      {/* Teks di bawah logo. */}
-      <Animated.View style={[s.below, { opacity: a.text, transform: [{ translateY: textShift }] }]}>
-        <Text style={s.brand}>TapPay</Text>
-        <Text style={s.tagline}>Tap. Bayar. Beres.</Text>
-        <View style={s.track}>
-          <Animated.View style={[s.bar, { width: barWidth }]} />
-        </View>
-      </Animated.View>
+        <Animated.View style={[s.below, { top: cy + ring + 26 }, textStyle]}>
+          <Text style={s.brand}>Tapdrop</Text>
+          <Text style={s.tagline}>Tap. Pay. Done.</Text>
+        </Animated.View>
 
-      <Animated.Text style={[s.footer, { opacity: a.text }]}>Powered by Solana Pay</Animated.Text>
+        <Animated.Text style={[s.footer, textStyle]}>Powered by Solana Pay</Animated.Text>
+      </Pressable>
     </Animated.View>
   );
 }
 
 const s = StyleSheet.create({
-  centerFill: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoWrap: { width: LOGO * 2, height: LOGO * 2, alignItems: 'center', justifyContent: 'center' },
-  ring: {
-    position: 'absolute',
-    width: LOGO,
-    height: LOGO,
-    borderRadius: LOGO / 2,
-    borderWidth: 1,
-    borderColor: colors.text,
-  },
-  below: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: '50%',
-    marginTop: LOGO / 2 + 44,
-    alignItems: 'center',
-    gap: 6,
-  },
+  glass: { position: 'absolute', left: 0 },
+  fallback: { position: 'absolute', alignSelf: 'center' },
+  below: { position: 'absolute', left: 0, right: 0, alignItems: 'center', gap: 6 },
   brand: { color: colors.text, fontSize: 38, fontWeight: '700', letterSpacing: -1 },
   tagline: { color: colors.muted, fontSize: 16, fontWeight: '500' },
-  track: {
-    width: 140,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    overflow: 'hidden',
-    marginTop: 18,
-  },
-  bar: { height: '100%', borderRadius: 3, backgroundColor: colors.ink },
   footer: {
     position: 'absolute',
     bottom: 42,

@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Share, Text, TextInput, Vibration, View } from 'react-native';
 import { Connection, PublicKey } from '@solana/web3.js';
 import { CLUSTER, LOCAL_CURRENCY, RPC_URL } from '../config';
 import { usdcToLocal } from '../coingecko';
 import { friendlyError } from '../errors';
 import { createInvoice, waitForPayment } from '../merchant';
-import { cancelNfc, writeUriToTag } from '../nfc';
+import { cancelNfc, isNfcCancelled, writeUriToTag } from '../nfc';
+import { usePullToRefresh } from '../pullToRefresh';
 import {
   Avatar,
   BigAmount,
@@ -42,20 +43,32 @@ export function MerchantScreen() {
   const [link, setLink] = useState('');
   const [signature, setSignature] = useState<string | null>(null);
   const [localRate, setLocalRate] = useState<number | null>(null);
-  const cancelled = useRef(false);
+  // Nomor tagihan yang sedang berjalan. Batal, tagihan baru, atau pindah tab menaikkan nomor ini,
+  // sehingga tulis NFC dan polling milik tagihan lama berhenti dan tidak lagi mengubah layar.
+  const run = useRef(0);
 
   useEffect(() => {
     usdcToLocal().then(setLocalRate).catch(() => setLocalRate(null));
     return () => {
-      cancelled.current = true;
+      run.current += 1;
       cancelNfc();
     };
   }, []);
 
+  // Tarik ke bawah di form: muat ulang kurs lokal.
+  const refreshRate = useCallback(
+    () =>
+      usdcToLocal()
+        .then(setLocalRate)
+        .catch(() => {}),
+    [],
+  );
+  usePullToRefresh(step === 'form' ? refreshRate : null);
+
   const localText =
     localRate && Number(amount) > 0
       ? `≈ ${(Number(amount) * localRate).toFixed(2)} ${LOCAL_CURRENCY.toUpperCase()}`
-      : 'Masukkan nominal tagihan';
+      : 'Enter the amount to charge';
 
   async function start(isStatic: boolean) {
     setError(null);
@@ -64,10 +77,13 @@ export function MerchantScreen() {
       recipientKey = new PublicKey(recipient.trim());
     } catch {
       setEditingRecipient(true);
-      setError('Alamat wallet merchant tidak valid.');
+      setError('Invalid merchant wallet address.');
       return;
     }
     const invoice = createInvoice(recipientKey, isStatic ? undefined : amount, label.trim());
+    run.current += 1;
+    const id = run.current;
+    const stale = () => run.current !== id;
     setLink(invoice.url);
 
     setStep('writing');
@@ -75,11 +91,12 @@ export function MerchantScreen() {
       await writeUriToTag(invoice.url);
       Vibration.vibrate(40);
     } catch (e: any) {
-      if (cancelled.current) return;
+      if (stale()) return;
       setStep('form');
-      setError(friendlyError(e));
+      if (!isNfcCancelled(e)) setError(friendlyError(e));
       return;
     }
+    if (stale()) return;
 
     if (isStatic) {
       setStep('static-written');
@@ -87,34 +104,27 @@ export function MerchantScreen() {
     }
 
     setStep('waiting');
-    cancelled.current = false;
     try {
-      const result = await waitForPayment(
-        connection,
-        invoice.request,
-        invoice.reference,
-        () => cancelled.current,
-      );
-      if (result) {
+      const result = await waitForPayment(connection, invoice.request, invoice.reference, stale);
+      if (result && !stale()) {
         setSignature(result.signature);
         Vibration.vibrate([0, 30, 60, 30]);
         setStep('paid');
       }
     } catch (e: any) {
+      if (stale()) return;
       setStep('form');
       setError(friendlyError(e));
     }
   }
 
   function reset(clearAmount = false) {
-    cancelled.current = true;
+    run.current += 1; // hentikan tulis NFC / polling milik tagihan yang sedang berjalan
     cancelNfc();
     setStep('form');
     setSignature(null);
     setLink('');
     if (clearAmount) setAmount('');
-    // Biarkan start() berikutnya memulai polling baru.
-    setTimeout(() => (cancelled.current = false), 0);
   }
 
   /* ---------------- Lunas ---------------- */
@@ -123,17 +133,17 @@ export function MerchantScreen() {
       <View style={styles.screen}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
           <SuccessMark />
-          <Text style={styles.hero}>Pembayaran masuk</Text>
+          <Text style={styles.hero}>Payment received</Text>
           <Text style={{ color: colors.text, fontSize: 44, fontWeight: '700', letterSpacing: -1.2 }}>
             +{amount} <Text style={{ fontSize: 18, color: colors.muted }}>USDC</Text>
           </Text>
         </View>
         <Card style={{ gap: 12 }}>
-          <Row label="Toko" value={label} />
+          <Row label="Store" value={label} />
           <Divider />
-          <Row label="Transaksi" value={signature ? shortAddress(signature) : '-'} />
+          <Row label="Transaction" value={signature ? shortAddress(signature) : '-'} />
         </Card>
-        <Button title="Tagihan baru" onPress={() => reset(true)} />
+        <Button title="New invoice" onPress={() => reset(true)} />
       </View>
     );
   }
@@ -142,16 +152,16 @@ export function MerchantScreen() {
   if (step !== 'form') {
     const title =
       step === 'writing'
-        ? 'Tempel HP ke stiker'
+        ? 'Hold phone to sticker'
         : step === 'waiting'
-          ? 'Menunggu pembayaran'
-          : 'Stiker statis siap';
+          ? 'Waiting for payment'
+          : 'Static sticker ready';
     const sub =
       step === 'writing'
-        ? 'Dekatkan bagian belakang HP ke stiker NFC kosong'
+        ? 'Hold the back of your phone to a blank NFC sticker'
         : step === 'waiting'
-          ? 'Minta pembeli tap stiker dengan HP-nya'
-          : 'Pembeli akan mengisi nominal sendiri saat tap';
+          ? 'Ask the customer to tap the sticker with their phone'
+          : 'Customers enter the amount themselves when they tap';
     return (
       <View style={styles.screen}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -167,16 +177,16 @@ export function MerchantScreen() {
 
         {link ? (
           <Card style={{ gap: 8 }}>
-            <Text style={styles.label}>Link Solana Pay</Text>
+            <Text style={styles.label}>Solana Pay link</Text>
             <Text style={styles.mono} selectable numberOfLines={3}>
               {link}
             </Text>
-            <Chip label="Bagikan / salin link" onPress={() => Share.share({ message: link }).catch(() => {})} />
+            <Chip label="Share / copy link" onPress={() => Share.share({ message: link }).catch(() => {})} />
           </Card>
         ) : null}
 
         <Button
-          title={step === 'static-written' ? 'Selesai' : 'Batal'}
+          title={step === 'static-written' ? 'Done' : 'Cancel'}
           variant="secondary"
           onPress={() => reset()}
         />
@@ -188,9 +198,9 @@ export function MerchantScreen() {
   return (
     <View style={styles.screen}>
       <View style={{ gap: 8, marginTop: 6 }}>
-        <Text style={styles.heroLeft}>Terima{'\n'}pembayaran</Text>
+        <Text style={styles.heroLeft}>Accept{'\n'}payments</Text>
         <Text style={styles.subtitle}>
-          Masukkan nominal, tulis ke stiker NFC, pembeli tinggal tap. Dana masuk sebagai USDC ({CLUSTER}).
+          Enter an amount, write it to an NFC sticker, and customers just tap. You receive USDC ({CLUSTER}).
         </Text>
       </View>
 
@@ -202,13 +212,13 @@ export function MerchantScreen() {
               value={label}
               onChangeText={setLabel}
               style={{ color: colors.text, fontSize: 16, fontWeight: '700', padding: 0 }}
-              placeholder="Nama toko"
+              placeholder="Store name"
               placeholderTextColor={colors.faint}
             />
             <Pressable onPress={() => setEditingRecipient((v) => !v)}>
               <Text style={styles.label}>
-                {recipient ? `Dana masuk ke ${shortAddress(recipient.trim())}` : 'Atur wallet penerima'}
-                <Text style={{ color: colors.text, fontWeight: '700' }}>  {editingRecipient ? 'Tutup' : 'Ubah'}</Text>
+                {recipient ? `Funds go to ${shortAddress(recipient.trim())}` : 'Set receiving wallet'}
+                <Text style={{ color: colors.text, fontWeight: '700' }}>  {editingRecipient ? 'Close' : 'Edit'}</Text>
               </Text>
             </Pressable>
           </View>
@@ -219,7 +229,7 @@ export function MerchantScreen() {
             style={styles.input}
             value={recipient}
             onChangeText={setRecipient}
-            placeholder="Alamat wallet Solana penerima USDC"
+            placeholder="Solana wallet address that receives USDC"
             placeholderTextColor={colors.faint}
             autoCapitalize="none"
             autoCorrect={false}
@@ -238,12 +248,12 @@ export function MerchantScreen() {
       <View style={{ flex: 1, minHeight: 4 }} />
 
       <Button
-        title="Tulis tagihan ke stiker NFC"
+        title="Write invoice to NFC sticker"
         onPress={() => start(false)}
         disabled={!recipient || !(Number(amount) > 0)}
       />
       <Button
-        title="Buat stiker statis (tanpa nominal)"
+        title="Make a static sticker (no amount)"
         variant="ghost"
         onPress={() => start(true)}
         disabled={!recipient}

@@ -48,7 +48,7 @@ export const MAX_PRICE_IMPACT = 0.02; // 2%
 export const SLIPPAGE_BPS = 50; // 0.5%
 
 export const APP_IDENTITY = {
-  name: 'TapPay',
+  name: 'Tapdrop',
   uri: 'https://example.com', // ganti dengan domain project kamu
   icon: 'favicon.ico',
 };

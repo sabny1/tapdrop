@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "TapPay",
+    "name": "Tapdrop",
     "slug": "tappay",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -36,7 +36,9 @@
           "resizeMode": "contain",
           "backgroundColor": "#08080A"
         }
-      ]
+      ],
+      "expo-secure-store",
+      "./plugins/withCmakeObjectPathMax"
     ]
   }
 }
