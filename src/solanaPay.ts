@@ -38,21 +38,21 @@ export function encodeTransferRequest(req: TransferRequest): string {
 export function parseTransferRequest(url: string): TransferRequest {
   const trimmed = url.trim();
   if (!trimmed.toLowerCase().startsWith('solana:')) {
-    throw new Error('Ini bukan link Solana Pay (harus diawali "solana:").');
+    throw new Error('This isn’t a Solana Pay link (it must start with "solana:").');
   }
   const body = trimmed.slice('solana:'.length);
   const [pathRaw, queryRaw = ''] = body.split('?', 2);
   const path = decodeURIComponent(pathRaw);
 
   if (path.startsWith('http')) {
-    throw new Error('Link "transaction request" belum didukung, baru "transfer request".');
+    throw new Error('"Transaction request" links aren’t supported yet, only "transfer request".');
   }
 
   let recipient: PublicKey;
   try {
     recipient = new PublicKey(path);
   } catch {
-    throw new Error('Alamat penerima di link tidak valid.');
+    throw new Error('The recipient address in the link is invalid.');
   }
 
   const req: TransferRequest = { recipient, references: [] };
@@ -63,7 +63,7 @@ export function parseTransferRequest(url: string): TransferRequest {
     const value = decodeURIComponent(v.replace(/\+/g, ' '));
     switch (key) {
       case 'amount':
-        if (!/^\d+(\.\d+)?$/.test(value)) throw new Error('Nominal di link tidak valid.');
+        if (!/^\d+(\.\d+)?$/.test(value)) throw new Error('The amount in the link is invalid.');
         req.amount = value;
         break;
       case 'spl-token':
@@ -88,8 +88,8 @@ export function parseTransferRequest(url: string): TransferRequest {
 
 /** "4.5" dengan 6 desimal -> 4500000n, tanpa floating point. */
 export function toBaseUnits(amount: string, decimals: number): bigint {
-  if (!/^\d+(\.\d+)?$/.test(amount)) throw new Error(`Nominal tidak valid: ${amount}`);
+  if (!/^\d+(\.\d+)?$/.test(amount)) throw new Error(`Invalid amount: ${amount}`);
   const [whole, frac = ''] = amount.split('.');
-  if (frac.length > decimals) throw new Error(`Maksimal ${decimals} angka di belakang koma.`);
+  if (frac.length > decimals) throw new Error(`At most ${decimals} decimal places.`);
   return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0');
 }

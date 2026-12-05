@@ -34,7 +34,7 @@ export async function quoteExactOut(
   const res = await fetch(`${JUPITER_BASE_URL}/quote?${qs}`, { headers: headers() });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Jupiter belum bisa swap token ini (${res.status}): ${text.slice(0, 120)}`);
+    throw new Error(`Jupiter can’t swap this token yet (${res.status}): ${text.slice(0, 120)}`);
   }
   return res.json();
 }
@@ -83,7 +83,7 @@ export async function getSwapInstructions(quote: JupiterQuote, user: PublicKey) 
     }),
   });
   const json = (await res.json()) as SwapInstructionsResponse;
-  if (!res.ok || json.error) throw new Error(`Jupiter swap gagal: ${json.error ?? res.status}`);
+  if (!res.ok || json.error) throw new Error(`Jupiter swap failed: ${json.error ?? res.status}`);
 
   return {
     computeBudget: (json.computeBudgetInstructions ?? []).map(toIx),

@@ -4,6 +4,7 @@ import {
   Animated,
   Easing,
   Image,
+  Modal,
   Pressable,
   StyleProp,
   StyleSheet,
@@ -11,9 +12,12 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
+import { CardGlow } from './effects/CardGlow';
+import { PortalBackdrop, portalEffect } from './effects/PortalBackdrop';
 
-// Semua UI hanya memakai komponen bawaan React Native (tanpa library native baru),
-// jadi perubahan tampilan langsung muncul lewat Fast Refresh tanpa build ulang.
+// UI memakai komponen bawaan React Native; efek bergerak (latar portal, glow kartu, intro kaca)
+// digambar dengan Skia di src/effects. Mengubah shader/JS cukup lewat Fast Refresh, tapi
+// menambah library native baru tetap butuh build ulang.
 
 // Gaya "dark glass" monokrom: latar hitam berkilau, permukaan kaca gelap tembus pandang,
 // teks putih, tombol utama pil putih.
@@ -36,6 +40,7 @@ export const colors = {
   positiveSoft: 'rgba(48,209,88,0.14)',
   danger: '#FF6961',
   dangerSoft: 'rgba(255,69,58,0.14)',
+  dangerBorder: 'rgba(255,105,97,0.28)',
   warn: '#FFD60A',
   warnSoft: 'rgba(255,214,10,0.12)',
   purple: '#C4A7FF',
@@ -44,14 +49,17 @@ export const colors = {
 
 export const radius = { sm: 14, md: 20, lg: 28, pill: 999 };
 
-/* ---------- Latar gelap berkilau (dibuat oleh scripts/gen-bg.mjs) ---------- */
+/* ---------- Latar: portal bercahaya (Skia), cadangannya gambar kaca gelap ---------- */
 
+// Dibuat oleh scripts/gen-bg.mjs; dipakai kalau shader portal tidak bisa di-compile.
 const BG_IMAGE = require('../assets/bg-glass.png');
 
-// Image dari require() otomatis diberi width/height sesuai ukuran file (270x600 dp),
-// yang mengalahkan left/right/bottom absoluteFill. Jadi bungkus dengan View absoluteFill
-// dan regangkan gambarnya 100% terhadap View itu.
-export function Backdrop() {
+/** Latar seluruh layar. `focus` 'intro': cincin portal membingkai logo intro; 'app': busur di atas. */
+export function Backdrop({ focus = 'app' }: { focus?: 'intro' | 'app' }) {
+  if (portalEffect) return <PortalBackdrop focus={focus} />;
+  // Image dari require() otomatis diberi width/height sesuai ukuran file (270x600 dp),
+  // yang mengalahkan left/right/bottom absoluteFill. Jadi bungkus dengan View absoluteFill
+  // dan regangkan gambarnya 100% terhadap View itu.
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg }]}>
       <Image source={BG_IMAGE} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
@@ -74,7 +82,7 @@ export function Button(props: {
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
-  variant?: 'primary' | 'secondary' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   style?: StyleProp<ViewStyle>;
 }) {
   const scale = useState(() => new Animated.Value(1))[0];
@@ -91,14 +99,18 @@ export function Button(props: {
       ? colors.ink
       : variant === 'secondary'
         ? colors.surface
-        : 'transparent';
+        : variant === 'danger'
+          ? colors.dangerSoft
+          : 'transparent';
   const fg = primaryOff
     ? colors.faint
     : variant === 'primary'
       ? colors.inkText
       : variant === 'ghost'
         ? colors.muted
-        : colors.text;
+        : variant === 'danger'
+          ? colors.danger
+          : colors.text;
 
   return (
     <Animated.View style={[{ transform: [{ scale }] }, props.style]}>
@@ -111,6 +123,7 @@ export function Button(props: {
           s.button,
           { backgroundColor: bg },
           (variant === 'secondary' || primaryOff) && { borderWidth: 1, borderColor: colors.border },
+          variant === 'danger' && { borderWidth: 1, borderColor: colors.dangerBorder },
           disabled && !primaryOff && { opacity: 0.45 },
         ]}
       >
@@ -179,8 +192,61 @@ export function Segmented<T extends string>(props: {
 
 /* ---------- Kontainer & teks ---------- */
 
-export function Card(props: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[s.card, props.style]}>{props.children}</View>;
+/** Kartu kaca gelap dengan glow ungu/cyan yang terus berputar di tepinya (matikan dengan glow={false}). */
+export function Card(props: { children: React.ReactNode; style?: StyleProp<ViewStyle>; glow?: boolean }) {
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  const flat = StyleSheet.flatten([s.card, props.style]);
+  const r = typeof flat?.borderRadius === 'number' ? flat.borderRadius : radius.lg;
+  const border = typeof flat?.borderWidth === 'number' ? flat.borderWidth : 1;
+  const glow = props.glow !== false;
+  return (
+    <View
+      style={[s.card, props.style]}
+      onLayout={
+        glow
+          ? (e) => {
+              const { width, height } = e.nativeEvent.layout;
+              setBox((b) => (b && b.w === width && b.h === height ? b : { w: width, h: height }));
+            }
+          : undefined
+      }
+    >
+      {glow && box ? <CardGlow width={box.w} height={box.h} radius={r} border={border} /> : null}
+      {props.children}
+    </View>
+  );
+}
+
+/**
+ * Panel kaca yang naik dari bawah di atas latar yang digelapkan; pengganti `Alert.alert` bawaan
+ * Android supaya dialog ikut gaya app. Tap di luar panel atau tombol back untuk menutup.
+ */
+export function Sheet(props: { visible: boolean; onClose: () => void; children: React.ReactNode }) {
+  const lift = useState(() => new Animated.Value(0))[0];
+  useEffect(() => {
+    if (!props.visible) return;
+    lift.setValue(0);
+    Animated.spring(lift, { toValue: 1, useNativeDriver: true, speed: 16, bounciness: 5 }).start();
+  }, [props.visible, lift]);
+  const translateY = lift.interpolate({ inputRange: [0, 1], outputRange: [56, 0] });
+
+  // Dengan edge-to-edge (default di Android 15+), modal selalu tembus ke bawah status bar dan
+  // navigation bar; dua prop ini menyamakan perilakunya di versi yang lebih lama.
+  return (
+    <Modal
+      transparent
+      visible={props.visible}
+      animationType="fade"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={props.onClose}
+    >
+      <Pressable style={s.sheetScrim} onPress={props.onClose} accessibilityLabel="Close" />
+      <Animated.View pointerEvents="box-none" style={[s.sheetWrap, { transform: [{ translateY }] }]}>
+        <Card style={s.sheet}>{props.children}</Card>
+      </Animated.View>
+    </Modal>
+  );
 }
 
 export function SectionLabel({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
@@ -439,24 +505,12 @@ export function NfcGlyph({ size = 64, color = colors.text }: { size?: number; co
   );
 }
 
-/** Badge logo TapPay: lingkaran gelap dengan cincin terang + gelombang NFC putih. */
+// Logo Tapdrop "Ripple" (dibuat oleh scripts/gen-brand.mjs): logo putih setinggi 92% kotak.
+const LOGO_MARK = require('../assets/logo-mark.png');
+
+/** Logo Tapdrop: tetes padat dengan dua garis tetes konsentris, dalam kotak size x size. */
 export function LogoBadge({ size = 64 }: { size?: number }) {
-  return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: colors.badge,
-        borderWidth: 1.5,
-        borderColor: colors.borderStrong,
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      <NfcGlyph size={size * 0.44} />
-    </View>
-  );
+  return <Image source={LOGO_MARK} resizeMode="contain" style={{ width: size, height: size }} />;
 }
 
 /* ---------- Lingkaran tap dengan gelombang berdenyut ---------- */
@@ -656,6 +710,10 @@ const s = StyleSheet.create({
     padding: 18,
     gap: 12,
   },
+  sheetScrim: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.62)' },
+  // paddingBottom memberi ruang untuk garis gesture / navigation bar.
+  sheetWrap: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: 12, paddingBottom: 34 },
+  sheet: { backgroundColor: '#111115', padding: 20, gap: 14 },
   sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
   sectionLabel: { color: colors.text, fontSize: 16, fontWeight: '700' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },

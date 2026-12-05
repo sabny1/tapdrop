@@ -1,18 +1,101 @@
-// Membuat logo TapPay (badge gelap bercincin tipis + gelombang NFC putih) untuk splash
-// screen dan ikon app. Bentuknya sama dengan LogoBadge/NfcGlyph di src/ui.tsx.
+// Logo Tapdrop "Ripple": tetes padat + dua garis tetes konsentris (riak saat tetes jatuh,
+// sekaligus gelombang tap). Script ini membuat semua aset gambarnya: ikon app, ikon Android
+// (adaptive + monokrom), favicon, splash, logo di dalam app, dan SDF logo untuk efek
+// glass reveal di layar intro (src/effects/GlassReveal.tsx).
 // Pakai: node scripts/gen-brand.mjs
 import { writePng } from './png.mjs';
 
-const SIZE = 1024;
-const SS = 4; // supersampling 4x4 untuk tepi halus
-const WHITE = [255, 255, 255];
 const asset = (name) => new URL(`../assets/${name}`, import.meta.url);
-
 const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
-const BADGE = hex('#151518'); // = colors.badge
-const RING_ALPHA = 0.22; // = colors.borderStrong (putih 22%)
-// Latar ikon: hitam mengilap seperti assets/bg-glass.png (cahaya abu dari atas,
-// kilau ungu/cyan di kanan atas, sedikit terang di kiri bawah).
+
+/* ------------------------------------------------------------------ *
+ * Bentuk logo, dalam satuan desain (kotak 180 x 180, y ke bawah)
+ * ------------------------------------------------------------------ */
+
+// Tetes: lingkaran jari-jari r berpusat di (CX, CY), ujungnya H*r di atas pusat. Sisi atasnya
+// kurva Bezier kubik dari ujung ke (CX ± r, CY) yang menyambung tegak lurus dengan lingkaran.
+const CX = 90;
+const CY = 109;
+const H = 2.1;
+const LAYERS = [
+  { r: 34, stroke: 4.5, opacity: 0.45 }, // garis luar
+  { r: 24, stroke: 5, opacity: 0.75 }, // garis tengah
+  { r: 14, stroke: 0, opacity: 1 }, // tetes padat
+];
+const MARK = hex('#F5F5F7'); // = colors.text
+
+// Kotak batas logo (termasuk tebal garis luar).
+const outer = LAYERS[0];
+const BOUNDS = {
+  x0: CX - outer.r - outer.stroke / 2,
+  x1: CX + outer.r + outer.stroke / 2,
+  y0: CY - H * outer.r - outer.stroke / 2,
+  y1: CY + outer.r + outer.stroke / 2,
+};
+const LOGO_W = BOUNDS.x1 - BOUNDS.x0;
+const LOGO_H = BOUNDS.y1 - BOUNDS.y0;
+const LOGO_MX = (BOUNDS.x0 + BOUNDS.x1) / 2;
+const LOGO_MY = (BOUNDS.y0 + BOUNDS.y1) / 2;
+
+// Sisi kanan tetes satuan (r = 1, pusat di 0,0) dipecah jadi garis-garis pendek.
+const SEG = 160;
+const side = [];
+for (let i = 0; i <= SEG; i++) {
+  const t = i / SEG;
+  const m = 1 - t;
+  const b = [m * m * m, 3 * m * m * t, 3 * m * t * t, t * t * t];
+  const px = [0, 0.3, 1, 1];
+  const py = [-H, -(H - 0.65), -0.85, 0];
+  side.push([b.reduce((s, w, k) => s + w * px[k], 0), b.reduce((s, w, k) => s + w * py[k], 0)]);
+}
+
+// Lebar setengah tetes satuan pada ketinggian y (-H..0). x dan y kurva sama-sama monoton.
+function halfWidth(y) {
+  let lo = 0;
+  let hi = SEG;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (side[mid][1] <= y) lo = mid;
+    else hi = mid;
+  }
+  const [x0, y0] = side[lo];
+  const [x1, y1] = side[hi];
+  return x0 + ((x1 - x0) * (y - y0)) / (y1 - y0 || 1);
+}
+
+// Jarak bertanda ke tepi tetes satuan: negatif di dalam.
+function sdUnitDrop(x, y) {
+  x = Math.abs(x);
+  let d2 = Infinity;
+  for (let i = 0; i < SEG; i++) {
+    const [ax, ay] = side[i];
+    const [bx, by] = side[i + 1];
+    const ex = bx - ax;
+    const ey = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)));
+    const dx = x - ax - ex * t;
+    const dy = y - ay - ey * t;
+    d2 = Math.min(d2, dx * dx + dy * dy);
+  }
+  let d = Math.sqrt(d2);
+  const r = Math.hypot(x, y);
+  if (y >= 0) d = Math.min(d, Math.abs(r - 1)); // setengah bawah: lingkaran
+  const inside = y >= 0 ? r < 1 : y >= -H && x < halfWidth(y);
+  return inside ? -d : d;
+}
+
+/** Jarak bertanda tiap lapisan logo di titik (x, y) satuan desain. */
+function layerDistances(x, y) {
+  return LAYERS.map(({ r, stroke }) => {
+    const d = r * sdUnitDrop((x - CX) / r, (y - CY) / r);
+    return stroke ? Math.abs(d) - stroke / 2 : d;
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * Latar ikon: hitam mengilap seperti assets/bg-glass.png
+ * ------------------------------------------------------------------ */
+
 const BASE = hex('#08080A');
 const BLOBS = [
   { c: hex('#34343C'), x: 0.5, y: -0.18, r: 0.95, a: 0.95 },
@@ -35,92 +118,103 @@ function gradientAt(u, v, zoom) {
   return col;
 }
 
+/* ------------------------------------------------------------------ *
+ * Render
+ * ------------------------------------------------------------------ */
+
 /**
- * Warna (premultiplied RGBA, 0..1) pada titik (u, v) di kanvas 0..1.
- * opts.circleR: jari-jari badge (0 = tanpa badge)
- * opts.ring: tebal cincin badge relatif diameternya
- * opts.glyph: ukuran glyph relatif kanvas
+ * opts.size: ukuran kanvas (px)
+ * opts.logo: tinggi logo relatif kanvas (0 = tanpa logo)
  * opts.bg: 'transparent' | 'gradient'
  * opts.zoom: lihat gradientAt
  */
-function sample(u, v, opts) {
-  let r = 0, g = 0, b = 0, a = 0;
-  const over = (col, alpha) => {
-    r = col[0] * alpha + r * (1 - alpha);
-    g = col[1] * alpha + g * (1 - alpha);
-    b = col[2] * alpha + b * (1 - alpha);
-    a = alpha + a * (1 - alpha);
-  };
-  const white = WHITE.map((c) => c / 255);
-  if (opts.bg === 'gradient') over(gradientAt(u, v, opts.zoom ?? 1).map((c) => c / 255), 1);
-
-  const cx = 0.5, cy = 0.5;
-  const dx = u - cx, dy = v - cy;
-  const d = Math.hypot(dx, dy);
-  if (opts.circleR && d <= opts.circleR) {
-    over(BADGE.map((c) => c / 255), 1);
-    // Cincin putih transparan di tepi dalam (seperti border LogoBadge).
-    if (d >= opts.circleR * (1 - 2 * opts.ring)) over(white, RING_ALPHA);
-  }
-
-  const G = opts.glyph;
-  // Pusat glyph digeser 0.16G ke kiri supaya titik + busur terlihat di tengah
-  // (sama dengan translateX di NfcGlyph).
-  const gx = cx - 0.16 * G;
-  const gdx = u - gx;
-  const gd = Math.hypot(gdx, dy);
-  // Titik: diameter 0.14G, 0.06G di kiri pusat glyph (seperti marginRight di NfcGlyph).
-  if (Math.hypot(u - (gx - 0.06 * G), dy) <= 0.07 * G) over(white, 1);
-  // Tiga busur seperempat lingkaran di sisi kanan (-45°..45°), tebal 0.06G.
-  const sw = 0.06 * G;
-  const angleOk = gdx > 0 && Math.abs(dy) <= gdx;
-  [0.35, 0.62, 0.9].forEach((f, i) => {
-    const outer = (f * G) / 2;
-    if (angleOk && gd <= outer && gd >= outer - sw) over(white, 1 - i * 0.2);
-  });
-  return [r, g, b, a];
-}
-
 function render(name, opts) {
-  // Gambar dengan latar penuh tidak butuh kanal alpha.
+  const { size } = opts;
   const opaque = opts.bg === 'gradient';
   const ch = opaque ? 3 : 4;
-  const px = Buffer.alloc(SIZE * SIZE * ch);
-  const to8 = (val) => Math.max(0, Math.min(255, Math.round(val)));
-  for (let y = 0; y < SIZE; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      let r = 0, g = 0, b = 0, a = 0;
-      for (let sy = 0; sy < SS; sy++) {
-        for (let sx = 0; sx < SS; sx++) {
-          const s = sample((x + (sx + 0.5) / SS) / SIZE, (y + (sy + 0.5) / SS) / SIZE, opts);
-          r += s[0]; g += s[1]; b += s[2]; a += s[3];
+  const px = Buffer.alloc(size * size * ch);
+  const unit = opts.logo ? LOGO_H / (opts.logo * size) : 0; // satuan desain per piksel
+  const to8 = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      const v = (y + 0.5) / size;
+      let col = opaque ? gradientAt(u, v, opts.zoom ?? 1) : [0, 0, 0];
+      let alpha = opaque ? 1 : 0;
+      if (opts.logo) {
+        // Titik piksel dalam satuan desain, logo di tengah kanvas.
+        const dx = LOGO_MX + (x + 0.5 - size / 2) * unit;
+        const dy = LOGO_MY + (y + 0.5 - size / 2) * unit;
+        const near =
+          dx > BOUNDS.x0 - 2 * unit && dx < BOUNDS.x1 + 2 * unit && dy > BOUNDS.y0 - 2 * unit && dy < BOUNDS.y1 + 2 * unit;
+        if (near) {
+          // Cakupan tiap lapisan dari jarak bertanda (anti-alias 1 piksel).
+          const cover = layerDistances(dx, dy).reduce(
+            (s, d, i) => s + LAYERS[i].opacity * Math.max(0, Math.min(1, 0.5 - d / unit)),
+            0,
+          );
+          const a = Math.min(1, cover);
+          col = col.map((c, i) => c * (1 - a) + MARK[i] * a);
+          alpha = alpha + a * (1 - alpha);
+          if (!opaque && alpha) col = MARK; // straight alpha: warna logo, transparansi di alpha
         }
       }
-      const n = SS * SS;
-      r /= n; g /= n; b /= n; a /= n;
-      const o = (y * SIZE + x) * ch;
-      // premultiplied -> straight alpha. Latar gelap diberi dither +-1 supaya
-      // gradasinya tidak bergaris (banding).
+      // Latar gelap diberi dither ±1 supaya gradasinya tidak bergaris (banding).
       const dz = () => (opaque ? (Math.random() - 0.5) * 2 : 0);
-      px[o] = a ? to8((r / a) * 255 + dz()) : 0;
-      px[o + 1] = a ? to8((g / a) * 255 + dz()) : 0;
-      px[o + 2] = a ? to8((b / a) * 255 + dz()) : 0;
-      if (!opaque) px[o + 3] = to8(a * 255);
+      const o = (y * size + x) * ch;
+      px[o] = to8(col[0] + dz());
+      px[o + 1] = to8(col[1] + dz());
+      px[o + 2] = to8(col[2] + dz());
+      if (!opaque) px[o + 3] = to8(alpha * 255);
     }
   }
-  const bytes = writePng(asset(name), SIZE, SIZE, px, ch);
+  const bytes = writePng(asset(name), size, size, px, ch);
   console.log(`${name}: ${(bytes / 1024).toFixed(0)} KB`);
 }
 
-// Splash: badge memenuhi kanvas (transparan di luar), glyph = 0.44 x diameter,
-// cincin 1.5/128 = sama persis dengan LogoBadge size 128 di layar intro.
-render('splash-icon.png', { circleR: 0.5, ring: 1.5 / 128, glyph: 0.44, bg: 'transparent' });
-// Ikon umum (iOS/web): latar hitam mengilap + badge. Cincin & glyph lebih tebal supaya
-// tetap terlihat di ukuran kecil.
-render('icon.png', { circleR: 0.34, ring: 0.025, glyph: 0.56 * 0.68, bg: 'gradient' });
-// Android adaptive icon: foreground di dalam zona aman (lingkaran tengah ~61%);
-// background hanya terlihat ~66% bagian tengahnya.
-render('android-icon-foreground.png', { circleR: 0.27, ring: 0.025, glyph: 0.56 * 0.54, bg: 'transparent' });
-render('android-icon-background.png', { circleR: 0, glyph: 0, bg: 'gradient', zoom: 0.66 });
-// Ikon monokrom (themed icon Android 13+): hanya glyph, sistem yang mewarnai.
-render('android-icon-monochrome.png', { circleR: 0, glyph: 0.4, bg: 'transparent' });
+/**
+ * SDF logo untuk shader glass reveal. Seperti versi web aslinya: sisi terpanjang logo mengisi
+ * BOX bagian tekstur, di tengah. R = jarak bertanda (satuan tekstur 0..1, + di luar) yang
+ * dipetakan dari [-RANGE, RANGE] ke 0..255; G = opasitas lapisan terdekat. Tanpa alpha supaya
+ * nilainya tidak diubah premultiply saat di-decode.
+ */
+const SDF_TEX = 512;
+const SDF_BOX = 0.75;
+const SDF_RANGE = 0.08;
+function renderSdf(name) {
+  const size = SDF_TEX;
+  const px = Buffer.alloc(size * size * 3);
+  const texPerUnit = (SDF_BOX * size) / Math.max(LOGO_W, LOGO_H) / size; // satuan tekstur per satuan desain
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = LOGO_MX + ((x + 0.5) / size - 0.5) / texPerUnit;
+      const dy = LOGO_MY + ((y + 0.5) / size - 0.5) / texPerUnit;
+      const ds = layerDistances(dx, dy);
+      let best = 0;
+      for (let i = 1; i < ds.length; i++) if (ds[i] < ds[best]) best = i;
+      const d = ds[best] * texPerUnit;
+      const o = (y * size + x) * 3;
+      px[o] = Math.max(0, Math.min(255, Math.round((0.5 + d / (2 * SDF_RANGE)) * 255)));
+      px[o + 1] = Math.round(LAYERS[best].opacity * 255);
+      px[o + 2] = 0;
+    }
+  }
+  const bytes = writePng(asset(name), size, size, px, 3);
+  console.log(`${name}: ${(bytes / 1024).toFixed(0)} KB`);
+}
+
+// Ikon umum (iOS/web): latar hitam mengilap + logo, proporsinya sama dengan konsep yang dipilih.
+render('icon.png', { size: 1024, logo: LOGO_H / 180, bg: 'gradient' });
+// Android adaptive icon: hanya 72/108 bagian tengah yang terlihat, jadi logo diperkecil ke
+// proporsi yang sama dengan icon.png di bagian yang terlihat (tetap di dalam zona aman).
+render('android-icon-foreground.png', { size: 1024, logo: (LOGO_H / 180) * (72 / 108), bg: 'transparent' });
+render('android-icon-background.png', { size: 1024, bg: 'gradient', zoom: 0.66 });
+// Ikon monokrom (themed icon Android 13+): logo saja, sistem yang mewarnai.
+render('android-icon-monochrome.png', { size: 1024, logo: (LOGO_H / 180) * (72 / 108), bg: 'transparent' });
+render('favicon.png', { size: 48, logo: LOGO_H / 180, bg: 'gradient' });
+// Logo di dalam app (LogoBadge): kotak transparan, logo hampir setinggi kotak.
+render('logo-mark.png', { size: 512, logo: 0.92, bg: 'transparent' });
+// Splash native sengaja kosong (hanya warna latar): intro langsung memulai glass reveal dari
+// layar gelap, jadi tidak ada logo yang hilang lalu muncul lagi.
+render('splash-icon.png', { size: 64, bg: 'transparent' });
+renderSdf('logo-sdf.png');

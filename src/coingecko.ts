@@ -39,7 +39,7 @@ export async function usdcToLocal(): Promise<number> {
     `/simple/price?ids=usd-coin&vs_currencies=${LOCAL_CURRENCY}`,
   );
   const rate = data['usd-coin']?.[LOCAL_CURRENCY];
-  if (typeof rate !== 'number') throw new Error(`Kurs ${LOCAL_CURRENCY} tidak tersedia`);
+  if (typeof rate !== 'number') throw new Error(`No ${LOCAL_CURRENCY.toUpperCase()} exchange rate available`);
   return rate;
 }
 
@@ -60,7 +60,7 @@ export async function checkTokenLiquidity(mint: string): Promise<LiquidityCheck>
   const info = key ? data[key] : undefined;
 
   if (!info || typeof info.usd !== 'number') {
-    return { ok: false, reason: 'Token tidak terdaftar di CoinGecko.' };
+    return { ok: false, reason: 'Token isn’t listed on CoinGecko.' };
   }
   const volume = info.usd_24h_vol ?? 0;
   if (volume < MIN_VOLUME_24H_USD) {
@@ -68,7 +68,7 @@ export async function checkTokenLiquidity(mint: string): Promise<LiquidityCheck>
       ok: false,
       priceUsd: info.usd,
       volume24hUsd: volume,
-      reason: `Volume 24 jam cuma $${Math.round(volume).toLocaleString()}, terlalu susah dijual.`,
+      reason: `24h volume is only $${Math.round(volume).toLocaleString('en-US')}, too hard to sell.`,
     };
   }
   return { ok: true, priceUsd: info.usd, volume24hUsd: volume };

@@ -4,7 +4,7 @@ import { Connection, PublicKey } from '@solana/web3.js';
 import { CLUSTER, LOCAL_CURRENCY, RPC_URL, USDC_MINT } from '../config';
 import { usdcToLocal } from '../coingecko';
 import { friendlyError } from '../errors';
-import { cancelNfc, readUriFromTag } from '../nfc';
+import { cancelNfc, isNfcCancelled, readUriFromTag } from '../nfc';
 import {
   PaymentPlan,
   WalletToken,
@@ -13,7 +13,8 @@ import {
   preparePayment,
 } from '../payment';
 import { TransferRequest, parseTransferRequest } from '../solanaPay';
-import { connectWallet, connectedWallet, signAndSend } from '../wallet';
+import { usePullToRefresh } from '../pullToRefresh';
+import { connectWallet, connectedWallet, disconnectWallet, restoreWallet, signAndSend } from '../wallet';
 import {
   Avatar,
   BigAmount,
@@ -25,8 +26,11 @@ import {
   Keypad,
   ListRow,
   LogoBadge,
+  MiniIcon,
+  Pill,
   Row,
   SectionLabel,
+  Sheet,
   SuccessMark,
   TapTarget,
   applyKey,
@@ -39,7 +43,7 @@ type Step = 'home' | 'scanning' | 'review' | 'sending' | 'done';
 
 const TOKEN_COLORS = ['#2B2B31', '#5B3FBF', '#1F5FA8', '#B86B12', '#1E7F46'];
 
-const fmt = (v: number, digits = 2) => v.toLocaleString(undefined, { maximumFractionDigits: digits });
+const fmt = (v: number, digits = 2) => v.toLocaleString('en-US', { maximumFractionDigits: digits });
 
 export function BuyerScreen() {
   const connection = useMemo(() => new Connection(RPC_URL, 'confirmed'), []);
@@ -52,6 +56,7 @@ export function BuyerScreen() {
   const [showTestInput, setShowTestInput] = useState(false);
   const [manualLink, setManualLink] = useState('');
   const [wallet, setWallet] = useState<PublicKey | null>(connectedWallet());
+  const [walletSheet, setWalletSheet] = useState(false);
   const [tokens, setTokens] = useState<WalletToken[]>([]);
   const [selected, setSelected] = useState<WalletToken | null>(null);
   const [plan, setPlan] = useState<PaymentPlan | null>(null);
@@ -79,6 +84,54 @@ export function BuyerScreen() {
     [connection],
   );
 
+  // Wallet yang pernah dihubungkan tetap tersambung setelah app dibuka ulang atau pindah tab;
+  // saldonya langsung dimuat.
+  useEffect(() => {
+    let alive = true;
+    restoreWallet().then((pk) => {
+      if (!alive || !pk) return;
+      setWallet(pk);
+      refreshTokens(pk).catch((e) => alive && setError(friendlyError(e)));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [refreshTokens]);
+
+  // Tarik ke bawah di beranda: muat ulang saldo dan kurs.
+  const refreshAll = useCallback(async () => {
+    setError(null);
+    const rate = usdcToLocal()
+      .then(setLocalRate)
+      .catch(() => {});
+    if (wallet) {
+      try {
+        const list = await refreshTokens(wallet);
+        if (list.length === 0) setError('This wallet is empty. Top it up from a devnet faucet first.');
+      } catch (e) {
+        setError(friendlyError(e));
+      }
+    }
+    await rate;
+  }, [wallet, refreshTokens]);
+  usePullToRefresh(step === 'home' ? refreshAll : null);
+
+  function walletMenu() {
+    if (!wallet) {
+      connect();
+      return;
+    }
+    setWalletSheet(true);
+  }
+
+  function disconnect() {
+    setWalletSheet(false);
+    disconnectWallet();
+    setWallet(null);
+    setTokens([]);
+    setError(null);
+  }
+
   function reset() {
     setStep('home');
     setError(null);
@@ -105,7 +158,8 @@ export function BuyerScreen() {
       Vibration.vibrate(40);
     } catch (e: any) {
       setStep('home');
-      setError(friendlyError(e));
+      // Batal bukan kegagalan: cukup kembali ke beranda tanpa pesan error.
+      if (!isNfcCancelled(e)) setError(friendlyError(e));
     }
   }
 
@@ -114,9 +168,10 @@ export function BuyerScreen() {
     setBusy(true);
     try {
       const pk = await connectWallet();
+      if (__DEV__) console.log('[Tapdrop] wallet connected:', pk.toBase58());
       setWallet(pk);
       const list = await refreshTokens(pk);
-      if (list.length === 0) setError('Wallet ini masih kosong. Isi dulu dari faucet devnet.');
+      if (list.length === 0) setError('This wallet is empty. Top it up from a devnet faucet first.');
     } catch (e: any) {
       setError(friendlyError(e));
     } finally {
@@ -144,12 +199,9 @@ export function BuyerScreen() {
     setError(null);
     setStep('sending');
     try {
-      const { transaction, blockhash, lastValidBlockHeight } = await buildPaymentTransaction(
-        connection,
-        plan,
-        wallet,
-      );
-      const sig = await signAndSend(transaction);
+      const { transaction, blockhash, lastValidBlockHeight, minContextSlot } =
+        await buildPaymentTransaction(connection, plan, wallet);
+      const sig = await signAndSend(transaction, minContextSlot);
       await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight });
       setSignature(sig);
       Vibration.vibrate([0, 30, 60, 30]);
@@ -167,9 +219,9 @@ export function BuyerScreen() {
       <View style={styles.screen}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
           <SuccessMark />
-          <Text style={styles.hero}>Pembayaran berhasil</Text>
+          <Text style={styles.hero}>Payment successful</Text>
           <Text style={[styles.subtitle, { textAlign: 'center' }]}>
-            ke {request?.label ?? shortAddress(request!.recipient.toBase58())}
+            to {request?.label ?? shortAddress(request!.recipient.toBase58())}
           </Text>
         </View>
         <Card style={{ padding: 20, gap: 14 }}>
@@ -178,15 +230,15 @@ export function BuyerScreen() {
             <Text style={[styles.label, { textAlign: 'center' }]}>{toLocal(Number(amount))}</Text>
           )}
           <Divider />
-          <Row label="Dibayar pakai" value={selected?.symbol ?? 'USDC'} />
-          <Row label="Transaksi" value={signature ? shortAddress(signature) : '-'} />
+          <Row label="Paid with" value={selected?.symbol ?? 'USDC'} />
+          <Row label="Transaction" value={signature ? shortAddress(signature) : '-'} />
           <Pressable onPress={() => Linking.openURL(explorer)}>
             <Text style={{ color: colors.text, fontWeight: '600', textAlign: 'center', marginTop: 2 }}>
-              Lihat di Solana Explorer ↗
+              View on Solana Explorer ↗
             </Text>
           </Pressable>
         </Card>
-        <Button title="Selesai" onPress={reset} />
+        <Button title="Done" onPress={reset} />
       </View>
     );
   }
@@ -198,10 +250,10 @@ export function BuyerScreen() {
     return (
       <View style={styles.screen}>
         <Pressable onPress={reset} hitSlop={12} style={{ alignSelf: 'flex-start' }}>
-          <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>‹  Batal</Text>
+          <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>‹  Cancel</Text>
         </Pressable>
 
-        <Text style={styles.heroLeft}>Konfirmasi{'\n'}pembayaran</Text>
+        <Text style={styles.heroLeft}>Confirm{'\n'}payment</Text>
 
         <Card style={{ gap: 18 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -216,7 +268,7 @@ export function BuyerScreen() {
           <View style={{ alignItems: 'center', gap: 4, paddingVertical: 6 }}>
             <BigAmount value={amount || '0'} unit="USDC" />
             <Text style={styles.label}>
-              {[toLocal(Number(amount || 0)), wallet ? `Saldo ${fmt(usdcBalance)} USDC` : null]
+              {[toLocal(Number(amount || 0)), wallet ? `Balance ${fmt(usdcBalance)} USDC` : null]
                 .filter(Boolean)
                 .join('  ·  ')}
             </Text>
@@ -240,11 +292,17 @@ export function BuyerScreen() {
         </Card>
 
         {!wallet || tokens.length === 0 ? (
-          <Button title="Hubungkan wallet" variant="secondary" onPress={connect} loading={busy} />
+          <Button title="Connect wallet" variant="secondary" onPress={connect} loading={busy} />
         ) : (
           <>
-            <SectionLabel>Bayar pakai</SectionLabel>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+            <SectionLabel>Pay with</SectionLabel>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              // Default ScrollView flexGrow: 1 membuat kartu token ikut memanjang mengisi layar.
+              style={{ flexGrow: 0 }}
+              contentContainerStyle={{ gap: 10 }}
+            >
               {tokens.map((t, i) => {
                 const active = selected?.mint === t.mint;
                 return (
@@ -276,19 +334,19 @@ export function BuyerScreen() {
           </>
         )}
 
-        {busy && selected && <Text style={styles.label}>Cek likuiditas & harga {selected.symbol}…</Text>}
+        {busy && selected && <Text style={styles.label}>Checking {selected.symbol} liquidity & price…</Text>}
 
         {plan && (
           <Card style={{ gap: 10 }}>
-            <Row label="Merchant menerima" value={`${plan.amount} USDC`} strong />
+            <Row label="Merchant receives" value={`${plan.amount} USDC`} strong />
             {plan.quote ? (
               <>
-                <Row label={`Maks. ${plan.payWith.symbol} terpakai`} value={plan.maxInputUi.toFixed(6)} />
-                <Row label="Dampak harga" value={`${((plan.priceImpact ?? 0) * 100).toFixed(2)}%`} />
-                <Chip label="✓ Lolos cek likuiditas" />
+                <Row label={`Max ${plan.payWith.symbol} spent`} value={plan.maxInputUi.toFixed(6)} />
+                <Row label="Price impact" value={`${((plan.priceImpact ?? 0) * 100).toFixed(2)}%`} />
+                <Chip label="✓ Liquidity check passed" />
               </>
             ) : (
-              <Row label="Swap" value="Tidak perlu" />
+              <Row label="Swap" value="Not needed" />
             )}
           </Card>
         )}
@@ -296,7 +354,7 @@ export function BuyerScreen() {
         <ErrorBanner message={error} />
         <View style={{ flex: 1 }} />
         <Button
-          title={step === 'sending' ? 'Menunggu konfirmasi wallet…' : `Bayar ${amount ? amount + ' USDC' : ''}`}
+          title={step === 'sending' ? 'Waiting for wallet approval…' : `Pay ${amount ? amount + ' USDC' : ''}`}
           onPress={pay}
           disabled={!plan || busy}
           loading={step === 'sending'}
@@ -313,12 +371,12 @@ export function BuyerScreen() {
           <TapTarget
             active
             size={140}
-            label="Dekatkan ke stiker"
-            sublabel="Tempelkan bagian belakang HP ke stiker NFC merchant"
+            label="Hold near the sticker"
+            sublabel="Hold the back of your phone to the merchant’s NFC sticker"
           />
         </View>
         <Button
-          title="Batal"
+          title="Cancel"
           variant="secondary"
           onPress={() => {
             cancelNfc();
@@ -334,9 +392,9 @@ export function BuyerScreen() {
     <View style={styles.screen}>
       <View style={{ alignItems: 'center', gap: 18, marginTop: 14, marginBottom: 6 }}>
         <LogoBadge size={60} />
-        <Text style={styles.hero}>Bayar pakai token{'\n'}apa saja, cukup{'\n'}satu tap.</Text>
+        <Text style={styles.hero}>Pay with any{'\n'}token, in just{'\n'}one tap.</Text>
         <Text style={[styles.subtitle, { textAlign: 'center', maxWidth: 310 }]}>
-          Merchant langsung terima USDC. Kamu bebas bayar pakai SOL, JUP, BONK, dan token lain.
+          Merchants get USDC instantly. You can pay with SOL, JUP, BONK, and more.
         </Text>
       </View>
 
@@ -344,26 +402,26 @@ export function BuyerScreen() {
         <ListRow
           highlight
           icon="usdc"
-          title="Saldo USDC"
-          subtitle={wallet ? (toLocal(usdcBalance) ?? `Jaringan ${CLUSTER}`) : 'Hubungkan wallet untuk lihat saldo'}
+          title="USDC balance"
+          subtitle={wallet ? (toLocal(usdcBalance) ?? `Network: ${CLUSTER}`) : 'Connect a wallet to see your balance'}
           value={wallet ? fmt(usdcBalance) : '—'}
         />
         <ListRow
           icon="wallet"
           title="Wallet"
-          value={busy ? 'Menghubungkan…' : wallet ? shortAddress(wallet.toBase58()) : 'Hubungkan'}
+          value={busy ? 'Connecting…' : wallet ? shortAddress(wallet.toBase58()) : 'Connect'}
           chevron
-          onPress={busy ? undefined : wallet ? () => refreshTokens(wallet).catch(() => {}) : connect}
+          onPress={busy ? undefined : walletMenu}
         />
         <ListRow
           icon="coins"
-          title="Token lain"
-          value={wallet ? `${otherTokens.length} token` : '—'}
+          title="Other tokens"
+          value={wallet ? `${otherTokens.length} token${otherTokens.length === 1 ? '' : 's'}` : '—'}
         />
         <ListRow
           icon="link"
-          title="Belum punya stiker?"
-          subtitle="Tempel link solana: untuk tes"
+          title="No sticker yet?"
+          subtitle="Paste a solana: link to test"
           chevron
           onPress={() => setShowTestInput((v) => !v)}
         />
@@ -379,7 +437,7 @@ export function BuyerScreen() {
               autoCorrect={false}
             />
             <Button
-              title="Pakai link ini"
+              title="Use this link"
               variant="secondary"
               disabled={!manualLink}
               onPress={() => {
@@ -397,7 +455,30 @@ export function BuyerScreen() {
 
       <ErrorBanner message={error} />
       <View style={{ flex: 1, minHeight: 8 }} />
-      <Button title="Tap untuk bayar" onPress={scan} />
+      <Button title="Tap to pay" onPress={scan} />
+
+      <Sheet visible={walletSheet && !!wallet} onClose={() => setWalletSheet(false)}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <MiniIcon name="wallet" size={48} />
+          <View style={{ flex: 1, gap: 6 }}>
+            <Text style={styles.title}>Wallet connected</Text>
+            <Pill label={CLUSTER} tone="positive" />
+          </View>
+        </View>
+        <View style={[styles.input, { gap: 6 }]}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Text style={styles.label}>Address</Text>
+            <Text style={[styles.label, { color: colors.faint }]}>Long-press to copy</Text>
+          </View>
+          <Text selectable style={[styles.mono, { color: colors.text, fontSize: 14, lineHeight: 20 }]}>
+            {wallet?.toBase58()}
+          </Text>
+        </View>
+        <View style={{ gap: 4, marginTop: 2 }}>
+          <Button title="Disconnect" variant="danger" onPress={disconnect} />
+          <Button title="Cancel" variant="ghost" onPress={() => setWalletSheet(false)} />
+        </View>
+      </Sheet>
     </View>
   );
 }

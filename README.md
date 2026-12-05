@@ -1,4 +1,4 @@
-# TapPay
+# Tapdrop
 
 Bayar pakai token apa saja dengan tap NFC, merchant menerima USDC. Dibuat untuk Solana Seeker (jalan juga di Android lain yang punya NFC).
 
