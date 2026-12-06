@@ -41,36 +41,36 @@ export function parseTransferRequest(url: string): TransferRequest {
     throw new Error('This isn’t a Solana Pay link (it must start with "solana:").');
   }
   const body = trimmed.slice('solana:'.length);
-  const [pathRaw, queryRaw = ''] = body.split('?', 2);
+  // Dipotong di "?" pertama saja. split('?', 2) membuang semua setelah "?" kedua, jadi link dengan "?"
+  // di label atau pesan kehilangan spl-token, amount, atau reference yang ada di belakangnya.
+  const [pathRaw, queryRaw] = splitOnce(body, '?');
   const path = decodeURIComponent(pathRaw);
 
   if (path.startsWith('http')) {
     throw new Error('"Transaction request" links aren’t supported yet, only "transfer request".');
   }
 
-  let recipient: PublicKey;
-  try {
-    recipient = new PublicKey(path);
-  } catch {
-    throw new Error('The recipient address in the link is invalid.');
-  }
-
-  const req: TransferRequest = { recipient, references: [] };
+  const req: TransferRequest = {
+    recipient: parseKey(path, 'The recipient address in the link is invalid.'),
+    references: [],
+  };
   for (const pair of queryRaw.split('&')) {
     if (!pair) continue;
-    const [k, v = ''] = pair.split('=', 2);
+    const [k, v] = splitOnce(pair, '='); // "=" di dalam label/pesan ikut jadi isi, tidak memotongnya
     const key = decodeURIComponent(k);
     const value = decodeURIComponent(v.replace(/\+/g, ' '));
     switch (key) {
       case 'amount':
-        if (!/^\d+(\.\d+)?$/.test(value)) throw new Error('The amount in the link is invalid.');
-        req.amount = value;
+        // "5." diterima sebagai "5": stiker dari Tapdrop versi lama berisi "amount=5.", dan nilainya jelas.
+        // Ini lebih longgar dari @solana/pay (yang menolak "5."). ".5", "1e3", dan "-1" tetap ditolak.
+        if (!/^\d+(\.\d*)?$/.test(value)) throw new Error('The amount in the link is invalid.');
+        req.amount = normalizeAmount(value);
         break;
       case 'spl-token':
-        req.splToken = new PublicKey(value);
+        req.splToken = parseKey(value, 'The token address in the link is invalid.');
         break;
       case 'reference':
-        req.references.push(new PublicKey(value));
+        req.references.push(parseKey(value, 'A reference in the link is invalid.'));
         break;
       case 'label':
         req.label = value;
@@ -84,6 +84,29 @@ export function parseTransferRequest(url: string): TransferRequest {
     }
   }
   return req;
+}
+
+/** Pisah di kemunculan pertama `sep`; bagian kedua kosong kalau `sep` tidak ada. */
+function splitOnce(text: string, sep: string): [string, string] {
+  const i = text.indexOf(sep);
+  return i < 0 ? [text, ''] : [text.slice(0, i), text.slice(i + 1)];
+}
+
+/** Alamat dari link; kalau rusak, pesan yang bisa dibaca pembeli, bukan "Invalid public key input". */
+function parseKey(value: string, message: string): PublicKey {
+  try {
+    return new PublicKey(value);
+  } catch {
+    throw new Error(message);
+  }
+}
+
+/**
+ * "5." jadi "5". Keypad menyimpan titik di ujung selagi desimalnya belum diketik, dan stiker lama bisa
+ * berisi "amount=5."; link dan toBaseUnits butuh "5".
+ */
+export function normalizeAmount(amount: string): string {
+  return amount.endsWith('.') ? amount.slice(0, -1) : amount;
 }
 
 /** "4.5" dengan 6 desimal -> 4500000n, tanpa floating point. */

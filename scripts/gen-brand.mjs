@@ -1,7 +1,7 @@
 // Logo Tapdrop "Ripple": tetes padat + dua garis tetes konsentris (riak saat tetes jatuh,
 // sekaligus gelombang tap). Script ini membuat semua aset gambarnya: ikon app, ikon Android
-// (adaptive + monokrom), favicon, splash, logo di dalam app, dan SDF logo untuk efek
-// glass reveal di layar intro (src/effects/GlassReveal.tsx).
+// (adaptive + monokrom), favicon, splash, dan logo di dalam app. Intro tetes air menggambar logo
+// yang sama dengan path Skia (src/effects/DropReveal.tsx); kalau bentuknya diubah, ubah juga di sana.
 // Pakai: node scripts/gen-brand.mjs
 import { writePng } from './png.mjs';
 
@@ -32,7 +32,6 @@ const BOUNDS = {
   y0: CY - H * outer.r - outer.stroke / 2,
   y1: CY + outer.r + outer.stroke / 2,
 };
-const LOGO_W = BOUNDS.x1 - BOUNDS.x0;
 const LOGO_H = BOUNDS.y1 - BOUNDS.y0;
 const LOGO_MX = (BOUNDS.x0 + BOUNDS.x1) / 2;
 const LOGO_MY = (BOUNDS.y0 + BOUNDS.y1) / 2;
@@ -172,37 +171,6 @@ function render(name, opts) {
   console.log(`${name}: ${(bytes / 1024).toFixed(0)} KB`);
 }
 
-/**
- * SDF logo untuk shader glass reveal. Seperti versi web aslinya: sisi terpanjang logo mengisi
- * BOX bagian tekstur, di tengah. R = jarak bertanda (satuan tekstur 0..1, + di luar) yang
- * dipetakan dari [-RANGE, RANGE] ke 0..255; G = opasitas lapisan terdekat. Tanpa alpha supaya
- * nilainya tidak diubah premultiply saat di-decode.
- */
-const SDF_TEX = 512;
-const SDF_BOX = 0.75;
-const SDF_RANGE = 0.08;
-function renderSdf(name) {
-  const size = SDF_TEX;
-  const px = Buffer.alloc(size * size * 3);
-  const texPerUnit = (SDF_BOX * size) / Math.max(LOGO_W, LOGO_H) / size; // satuan tekstur per satuan desain
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = LOGO_MX + ((x + 0.5) / size - 0.5) / texPerUnit;
-      const dy = LOGO_MY + ((y + 0.5) / size - 0.5) / texPerUnit;
-      const ds = layerDistances(dx, dy);
-      let best = 0;
-      for (let i = 1; i < ds.length; i++) if (ds[i] < ds[best]) best = i;
-      const d = ds[best] * texPerUnit;
-      const o = (y * size + x) * 3;
-      px[o] = Math.max(0, Math.min(255, Math.round((0.5 + d / (2 * SDF_RANGE)) * 255)));
-      px[o + 1] = Math.round(LAYERS[best].opacity * 255);
-      px[o + 2] = 0;
-    }
-  }
-  const bytes = writePng(asset(name), size, size, px, 3);
-  console.log(`${name}: ${(bytes / 1024).toFixed(0)} KB`);
-}
-
 // Ikon umum (iOS/web): latar hitam mengilap + logo, proporsinya sama dengan konsep yang dipilih.
 render('icon.png', { size: 1024, logo: LOGO_H / 180, bg: 'gradient' });
 // Android adaptive icon: hanya 72/108 bagian tengah yang terlihat, jadi logo diperkecil ke
@@ -214,7 +182,6 @@ render('android-icon-monochrome.png', { size: 1024, logo: (LOGO_H / 180) * (72 /
 render('favicon.png', { size: 48, logo: LOGO_H / 180, bg: 'gradient' });
 // Logo di dalam app (LogoBadge): kotak transparan, logo hampir setinggi kotak.
 render('logo-mark.png', { size: 512, logo: 0.92, bg: 'transparent' });
-// Splash native sengaja kosong (hanya warna latar): intro langsung memulai glass reveal dari
-// layar gelap, jadi tidak ada logo yang hilang lalu muncul lagi.
+// Splash native sengaja kosong (hanya warna latar): intro tetes air dimulai dari layar gelap, jadi
+// tidak ada logo yang hilang lalu muncul lagi.
 render('splash-icon.png', { size: 64, bg: 'transparent' });
-renderSdf('logo-sdf.png');

@@ -1,6 +1,4 @@
+// Polyfill (Buffer, crypto.getRandomValues) harus dimuat sebelum kode app mana pun.
 import './src/polyfills';
-import { registerRootComponent } from 'expo';
-
-import App from './App';
-
-registerRootComponent(App);
+// Expo Router: semua layar ada di src/app (lihat src/app/_layout.tsx).
+import 'expo-router/entry';
