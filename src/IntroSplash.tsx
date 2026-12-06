@@ -1,109 +1,188 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
-import { useImage } from '@shopify/react-native-skia';
-import { GLASS, GLASS_END } from './effects/glassShader';
-import { GlassReveal, glassEffect } from './effects/GlassReveal';
+import Animated, {
+  Easing,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
+import { DropReveal, IMPACT_AT, RING_END, ringProgress } from './effects/DropReveal';
 import { introLogoY, portalLayout } from './effects/portalShader';
 import { useEffectClock } from './effects/useEffectClock';
-import { LogoBadge, colors } from './ui';
+import { colors } from './ui';
 
-const SDF = require('../assets/logo-sdf.png');
+/** Nama + tagline mulai naik (detik), saat cincin portal sudah lewat separuh jalan. */
+const TEXT_AT = IMPACT_AT + 0.65;
+const TEXT_DURATION = 0.6;
+/** Logo, cincin, dan nama selesai muncul (detik). */
+const REVEAL_END = Math.max(RING_END, TEXT_AT + TEXT_DURATION);
 /** Detik logo ditahan setelah selesai muncul, sebelum masuk app. */
 const HOLD = 0.6;
 /** Lama layar intro memudar saat masuk app (ms). */
 export const INTRO_FADE_MS = 650;
+/** Tulisan bawah hilang lebih cepat, supaya tidak bertumpuk dengan isi app yang muncul di bawahnya. */
+const FOOTER_FADE_MS = 220;
+/** Intro dilewati sebelum cincin portal utuh: sisa tumbuhnya diselesaikan dalam sekian detik. */
+const RING_FINISH = 0.45;
+/**
+ * Splash bawaan Android (expo-splash-screen) baru memudar 400 ms setelah layar pertama terpasang,
+ * dan masih menutupi layar ini selama itu. Tetes baru mulai jatuh setelahnya, supaya jatuhnya dari
+ * atas layar terlihat utuh.
+ */
+const SPLASH_FADE = 0.45;
 
 /**
- * Layar pembuka di atas latar portal (latar milik App, cincinnya sedang membingkai logo).
- * Logo Tapdrop muncul lewat glass reveal, nama + tagline naik saat kaca melepas logo, lalu
- * `onLeave` dipanggil: App menampilkan isinya sementara layar ini memudar, lalu `onDone`.
- * Tap di mana saja untuk melewati. Kalau shader tidak tersedia, logo cukup muncul memudar.
+ * Posisi teks intro (dp) untuk layar selebar w dan setinggi h. Layar login memakai posisi yang sama
+ * persis (logonya juga: DropReveal di pojok kiri atas layar), jadi saat intro memudar logo dan nama
+ * Tapdrop tetap diam di tempatnya.
  */
-export function IntroSplash(props: { leaving: boolean; onLeave: () => void; onDone: () => void }) {
-  const { leaving, onLeave, onDone } = props;
+export function introLayout(w: number, h: number) {
+  return { textTop: introLogoY(h) + portalLayout(0, w, h).r + 26 };
+}
+
+function textIn(t: number) {
+  'worklet';
+  const s = Math.min(Math.max((t - TEXT_AT) / TEXT_DURATION, 0), 1);
+  return 1 - (1 - s) * (1 - s) * (1 - s);
+}
+
+/** Intro mulai pergi: kalau cincin portal belum utuh, sisa tumbuhnya dipercepat dari titik ini. */
+function finishRing(time: SharedValue<number>, grow: SharedValue<number>, at: SharedValue<number>, from: SharedValue<number>) {
+  'worklet';
+  if (at.get() >= 0 || grow.get() >= 1) return;
+  at.set(time.get());
+  from.set(grow.get());
+}
+
+/**
+ * Layar pembuka di atas latar portal (latar milik App). Tetes air jatuh dari atas ke tengah dan
+ * riaknya jadi logo Tapdrop (DropReveal), cincin portal tumbuh dari titik jatuhnya, nama + tagline
+ * naik, lalu `onLeave` dipanggil: App menampilkan isinya sementara layar ini memudar, lalu `onDone`.
+ * Tap di mana saja untuk melewati. Semua animasinya mengikuti satu jam di UI thread, jadi tetap
+ * serempak walau JS thread sibuk memasang isi app di bawahnya.
+ *
+ * `onLeave(revealDone)`: revealDone = logo, cincin, dan nama sudah selesai muncul (false kalau
+ * dilewati di tengah jalan).
+ *
+ * `ringGrow`: kemajuan tumbuhnya cincin portal (0..1), ditulis di sini dan dibaca latar portal.
+ *
+ * `holdLogo` (diputuskan App saat intro mulai pergi): logo di sini tidak ikut memudar. Layar login
+ * di bawahnya menggambar logo yang sama persis dan baru menampilkannya saat layar ini dilepas, jadi
+ * pergantiannya tidak terlihat. Kalau keduanya tampak bersamaan, bagian logo yang tembus pandang
+ * tergambar dua kali dan logonya berkedip lebih terang. Nama dan tagline tetap memudar: warnanya
+ * buram penuh, jadi tumpukan dua salinannya tidak kelihatan.
+ */
+export function IntroSplash(props: {
+  leaving: boolean;
+  holdLogo: boolean;
+  ringGrow: SharedValue<number>;
+  onLeave: (revealDone: boolean) => void;
+  onDone: () => void;
+}) {
+  const { leaving, holdLogo, ringGrow, onLeave, onDone } = props;
+  const insets = useSafeAreaInsets();
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [failed, setFailed] = useState(false);
-  const sdf = useImage(SDF, () => setFailed(true));
-  const useGlass = !!glassEffect && !failed;
-  const ready = size.w > 0 && (!useGlass || !!sdf);
-  const time = useEffectClock(ready, 60);
+  const ready = size.w > 0;
+  // Mulai setelah splash hilang dan frame-frame pertama app (yang sering tersendat) lewat. Frame
+  // yang masih tersendat menahan animasinya sebentar (maxStep), bukan melompatinya. Tanpa batas
+  // akhir: jam ini juga menyelesaikan cincin saat intro dilewati dan memicu perginya intro; setelah
+  // semuanya utuh tidak ada yang digambar ulang (nilainya dijepit).
+  const time = useEffectClock(ready, { fps: 60, maxStep: 1 / 30, delay: SPLASH_FADE, settleFrames: 8 });
 
-  const text = useSharedValue(0);
-  const logo = useSharedValue(0);
   const fade = useSharedValue(1);
+  const footer = useSharedValue(1);
+  // Detik intro mulai pergi sebelum cincin utuh (-1 = belum), dan kemajuan cincin saat itu.
+  const finishAt = useSharedValue(-1);
+  const finishFrom = useSharedValue(0);
 
-  useEffect(() => {
-    if (!ready) return;
-    const shown = useGlass ? GLASS_END : 0.8;
-    if (!useGlass) logo.value = withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) });
-    const textAt = useGlass ? GLASS.present - 0.15 : 0.3;
-    text.value = withDelay(textAt * 1000, withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) }));
-    const timer = setTimeout(onLeave, (shown + HOLD) * 1000);
-    return () => clearTimeout(timer);
-  }, [ready, useGlass, logo, text, onLeave]);
+  // Cincin portal tumbuh mengikuti jam intro.
+  useAnimatedReaction(
+    () => time.get(),
+    (t) => {
+      const at = finishAt.get();
+      if (at < 0) {
+        ringGrow.set(ringProgress(t));
+        return;
+      }
+      const s = Math.min(Math.max((t - at) / RING_FINISH, 0), 1);
+      ringGrow.set(finishFrom.get() + (1 - finishFrom.get()) * (1 - (1 - s) * (1 - s)));
+    },
+  );
+
+  // Semuanya sudah muncul dan ditahan sebentar: masuk app.
+  useAnimatedReaction(
+    () => time.get() >= REVEAL_END + HOLD,
+    (due, wasDue) => {
+      if (due && !wasDue) scheduleOnRN(onLeave, true);
+    },
+  );
 
   useEffect(() => {
     if (!leaving) return;
-    fade.value = withTiming(0, { duration: INTRO_FADE_MS, easing: Easing.inOut(Easing.quad) });
+    scheduleOnUI(finishRing, time, ringGrow, finishAt, finishFrom);
+    // set() sama dengan `.value =`, tapi bentuk itu yang diterima React Compiler (lint immutability).
+    fade.set(withTiming(0, { duration: INTRO_FADE_MS, easing: Easing.inOut(Easing.quad) }));
+    footer.set(withTiming(0, { duration: FOOTER_FADE_MS, easing: Easing.out(Easing.quad) }));
     const timer = setTimeout(onDone, INTRO_FADE_MS);
     return () => clearTimeout(timer);
-  }, [leaving, fade, onDone]);
+  }, [leaving, time, ringGrow, finishAt, finishFrom, fade, footer, onDone]);
 
-  const fadeStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
-  const textStyle = useAnimatedStyle(() => ({
-    opacity: text.value,
-    transform: [{ translateY: (1 - text.value) * 14 }],
-  }));
-  const logoStyle = useAnimatedStyle(() => ({
-    opacity: logo.value,
-    transform: [{ scale: 0.92 + 0.08 * logo.value }],
-  }));
+  const logoStyle = useAnimatedStyle(() => ({ opacity: holdLogo ? 1 : fade.get() }));
+  const textStyle = useAnimatedStyle(() => {
+    const shown = textIn(time.get());
+    return { opacity: shown * fade.get(), transform: [{ translateY: (1 - shown) * 14 }] };
+  });
+  const footerStyle = useAnimatedStyle(() => {
+    const shown = textIn(time.get());
+    return { opacity: shown * footer.get(), transform: [{ translateY: (1 - shown) * 14 }] };
+  });
 
   const { w, h } = size;
-  const cy = introLogoY(h);
-  const ring = portalLayout(0, w, h).r;
+  const layout = introLayout(w, h);
 
   return (
-    <Animated.View
-      style={[StyleSheet.absoluteFill, fadeStyle]}
+    <View
+      style={StyleSheet.absoluteFill}
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout;
         setSize((s) => (s.w === width && s.h === height ? s : { w: width, h: height }));
       }}
     >
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => !leaving && onLeave()}>
-        {ready && useGlass && sdf ? (
-          <View style={[s.glass, { top: cy - w / 2 }]}>
-            <GlassReveal size={w} time={time} sdf={sdf} />
-          </View>
-        ) : null}
-        {ready && !useGlass ? (
-          <Animated.View style={[s.fallback, { top: cy - 64 }, logoStyle]}>
-            <LogoBadge size={128} />
+      <Pressable style={StyleSheet.absoluteFill} onPress={() => !leaving && onLeave(time.get() >= REVEAL_END)}>
+        {ready ? (
+          <Animated.View style={[brandStyles.logo, logoStyle]}>
+            <DropReveal width={w} height={h} time={time} />
           </Animated.View>
         ) : null}
 
-        <Animated.View style={[s.below, { top: cy + ring + 26 }, textStyle]}>
-          <Text style={s.brand}>Tapdrop</Text>
-          <Text style={s.tagline}>Tap. Pay. Done.</Text>
+        <Animated.View style={[brandStyles.below, { top: layout.textTop }, textStyle]}>
+          <Text style={brandStyles.brand}>Tapdrop</Text>
+          <Text style={brandStyles.tagline}>Tap. Pay. Done.</Text>
         </Animated.View>
 
-        <Animated.Text style={[s.footer, textStyle]}>Powered by Solana Pay</Animated.Text>
+        <Animated.Text style={[s.footer, { bottom: Math.max(42, insets.bottom + 24) }, footerStyle]}>
+          Powered by Solana Pay
+        </Animated.Text>
       </Pressable>
-    </Animated.View>
+    </View>
   );
 }
 
-const s = StyleSheet.create({
-  glass: { position: 'absolute', left: 0 },
-  fallback: { position: 'absolute', alignSelf: 'center' },
+/** Gaya logo dan nama Tapdrop, dipakai bersama oleh intro dan layar login. */
+export const brandStyles = StyleSheet.create({
+  logo: { position: 'absolute', left: 0, top: 0 },
   below: { position: 'absolute', left: 0, right: 0, alignItems: 'center', gap: 6 },
   brand: { color: colors.text, fontSize: 38, fontWeight: '700', letterSpacing: -1 },
   tagline: { color: colors.muted, fontSize: 16, fontWeight: '500' },
+});
+
+const s = StyleSheet.create({
   footer: {
     position: 'absolute',
-    bottom: 42,
     alignSelf: 'center',
     color: colors.muted,
     fontSize: 13,

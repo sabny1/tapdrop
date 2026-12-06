@@ -43,6 +43,13 @@ half4 main(float2 xy) {
   float t = uTime;
   float R = uRadius / unit;
 
+  // Jauh di luar cincin semua cahaya < 0.5/255 (wash = 0 untuk r >= 1.4, inti dan pendar sudah
+  // habis), jadi hasilnya cukup BASE: lewati noise, atan dan exp. Di layout app ini kira-kira
+  // separuh bawah layar; batasnya satu lingkaran, jadi percabangannya rapi di GPU.
+  if (r > max(1.4, R * 1.11 + 0.7)) {
+    return half4(BASE + (hash(xy * uDpr) - 0.5) / 255.0, 1.0);
+  }
+
   // Goyangan jari-jari: noise yang diambil di sepanjang lingkaran (jadi tanpa sambungan) ditambah
   // gelombang pelan yang merambat mengelilingi cincin.
   float n1 = noise(dir * 1.7 + float2(t * 0.09, -t * 0.06));
@@ -81,13 +88,28 @@ export function introLogoY(h: number) {
   return h * 0.4;
 }
 
+/** Jari-jari cincin intro yang sedang tumbuh, relatif ukuran penuhnya: mulai pelan, melaju, lalu melambat. */
+function ringEase(grow: number) {
+  'worklet';
+  return grow <= 0 ? 0 : grow >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * grow);
+}
+
+/** Terang cincin intro yang sedang tumbuh (grow 0..1): sudah menyala penuh sebelum separuh jalan. */
+export function ringGlow(grow: number) {
+  'worklet';
+  const x = grow <= 0 ? 0 : grow >= 0.4 ? 1 : grow / 0.4;
+  return x * x * (3 - 2 * x);
+}
+
 /**
  * Posisi cincin. k = 0: intro (cincin membingkai logo), k = 1: app (busur besar di atas layar).
- * Semua dalam dp.
+ * grow < 1: cincin intro sedang tumbuh (grow naik rata terhadap waktu dari 0 ke 1), dari titik
+ * (w/2, fromY) yang kecil sampai ukuran penuhnya di tengah logo. Semua dalam dp.
  */
-export function portalLayout(k: number, w: number, h: number) {
+export function portalLayout(k: number, w: number, h: number, grow = 1, fromY = 0) {
   'worklet';
-  const intro = { x: w / 2, y: introLogoY(h), r: Math.min(w, h) * 0.43 };
+  const e = ringEase(grow);
+  const intro = { x: w / 2, y: mix(fromY, introLogoY(h), e), r: Math.min(w, h) * 0.43 * e };
   const app = { x: w * 0.5, y: -w * 0.55, r: w * 0.95 };
   return { x: mix(intro.x, app.x, k), y: mix(intro.y, app.y, k), r: mix(intro.r, app.r, k) };
 }

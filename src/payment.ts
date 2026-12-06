@@ -14,6 +14,8 @@ import {
   getAssociatedTokenAddressSync,
 } from '@solana/spl-token';
 import {
+  CLUSTER,
+  KNOWN_SYMBOLS,
   MAX_PRICE_IMPACT,
   SWAP_ENABLED,
   USDC_DECIMALS,
@@ -80,6 +82,40 @@ export type PaymentPlan = {
   priceImpact?: number;
 };
 
+// "Merchant", bukan "sticker": link yang sama juga bisa ditempel di beranda, bukan cuma dibaca dari stiker.
+const ONLY_USDC = 'Tapdrop can only pay merchants in USDC.';
+
+/**
+ * Tapdrop hanya membayar tagihan USDC di jaringan yang sedang dipakai, dengan nominal yang sah untuk
+ * USDC. Dicek begitu link dibaca: link lain ditolak di beranda dengan kalimat yang menyebut apa yang
+ * diminta, bukan tampil sebagai tagihan USDC lalu baru gagal setelah token dipilih.
+ */
+export function assertPayableRequest(request: TransferRequest): void {
+  const mint = request.splToken?.toBase58();
+  if (mint !== USDC_MINT.toBase58()) {
+    const asked = request.amount ? `${request.amount} ` : '';
+    // Tanpa spl-token, link Solana Pay meminta SOL native.
+    if (!mint) throw new Error(`This merchant asks for ${asked}SOL. ${ONLY_USDC}`);
+    const symbol = KNOWN_SYMBOLS[mint];
+    if (symbol === 'USDC') {
+      // Mint USDC milik jaringan lain (mainnet vs devnet): token-nya benar, jaringannya salah.
+      const other = CLUSTER === 'mainnet' ? 'devnet' : 'mainnet';
+      throw new Error(`This merchant asks for ${other} USDC, but Tapdrop is running on ${CLUSTER}.`);
+    }
+    if (symbol) throw new Error(`This merchant asks for ${asked}${symbol}. ${ONLY_USDC}`);
+    throw new Error(`This merchant asks for an unsupported token (${symbolFor(mint)}). ${ONLY_USDC}`);
+  }
+  if (request.amount !== undefined) {
+    const decimals = request.amount.split('.')[1]?.length ?? 0;
+    if (decimals > USDC_DECIMALS) {
+      throw new Error(`The amount in the link has more than ${USDC_DECIMALS} decimal places, which USDC can’t pay.`);
+    }
+    if (toBaseUnits(request.amount, USDC_DECIMALS) === 0n) {
+      throw new Error('This merchant asks for 0 USDC, so there’s nothing to pay.');
+    }
+  }
+}
+
 /**
  * Validasi request + cek likuiditas token sebelum pembeli diminta tanda tangan.
  * Melempar Error dengan pesan yang bisa langsung ditampilkan ke pembeli.
@@ -89,9 +125,8 @@ export async function preparePayment(
   payWith: WalletToken,
   amountOverride?: string,
 ): Promise<PaymentPlan> {
-  if (!request.splToken || !request.splToken.equals(USDC_MINT)) {
-    throw new Error('This merchant isn’t asking for USDC. Only USDC invoices are supported for now.');
-  }
+  // Sudah dicek saat link dibaca; diulang di sini supaya tagihan selain USDC tidak pernah dibayar.
+  assertPayableRequest(request);
   const amount = request.amount ?? amountOverride;
   if (!amount) throw new Error('Enter an amount first.');
   const usdcUnits = toBaseUnits(amount, USDC_DECIMALS);

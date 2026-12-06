@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, Share, Text, TextInput, Vibration, View } from 'react-native';
+import { BackHandler, Keyboard, Pressable, Share, Text, TextInput, Vibration, View } from 'react-native';
 import { Connection, PublicKey } from '@solana/web3.js';
-import { CLUSTER, LOCAL_CURRENCY, RPC_URL } from '../config';
+import { useFocusEffect, useNavigation } from 'expo-router';
+import { TabFooter, useScrollTopOn } from '../components/TabScreen';
+import { LOCAL_CURRENCY, RPC_URL } from '../config';
 import { usdcToLocal } from '../coingecko';
 import { friendlyError } from '../errors';
 import { createInvoice, waitForPayment } from '../merchant';
+import { normalizeAmount } from '../solanaPay';
 import { cancelNfc, isNfcCancelled, writeUriToTag } from '../nfc';
 import { usePullToRefresh } from '../pullToRefresh';
+import { useSession } from '../session';
 import {
   Avatar,
   BigAmount,
@@ -34,13 +38,19 @@ type Step = 'form' | 'writing' | 'waiting' | 'paid' | 'static-written';
  */
 export function MerchantScreen() {
   const connection = useMemo(() => new Connection(RPC_URL, 'confirmed'), []);
-  const [recipient, setRecipient] = useState(process.env.EXPO_PUBLIC_MERCHANT_WALLET ?? '');
-  const [editingRecipient, setEditingRecipient] = useState(!process.env.EXPO_PUBLIC_MERCHANT_WALLET);
+  const { session } = useSession();
+  const myAddress = session?.publicKey.toBase58() ?? null;
+  // Penerima default: wallet merchant dari .env, kalau tidak diisi wallet yang sedang login.
+  const [recipient, setRecipient] = useState(() => process.env.EXPO_PUBLIC_MERCHANT_WALLET || myAddress || '');
+  const [editingRecipient, setEditingRecipient] = useState(() => !recipient);
   const [amount, setAmount] = useState('');
   const [label, setLabel] = useState('Demo Coffee');
   const [step, setStep] = useState<Step>('form');
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState('');
+  // Stiker yang sedang ditulis tidak punya nominal (stiker statis): layar menulis tidak boleh menampilkan
+  // nominal dari keypad, karena nominal itu tidak ikut ke stiker.
+  const [staticSticker, setStaticSticker] = useState(false);
   const [signature, setSignature] = useState<string | null>(null);
   const [localRate, setLocalRate] = useState<number | null>(null);
   // Nomor tagihan yang sedang berjalan. Batal, tagihan baru, atau pindah tab menaikkan nomor ini,
@@ -64,6 +74,14 @@ export function MerchantScreen() {
     [],
   );
   usePullToRefresh(step === 'form' ? refreshRate : null);
+  // Halaman baru (tulis stiker, menunggu, lunas) mulai dari atas.
+  useScrollTopOn(step);
+
+  function changeRecipient(next: string) {
+    setRecipient(next);
+    // Alamat yang ditolak sudah diubah: error lamanya jangan tetap tampil di atas tombol.
+    setError(null);
+  }
 
   const localText =
     localRate && Number(amount) > 0
@@ -71,6 +89,9 @@ export function MerchantScreen() {
       : 'Enter the amount to charge';
 
   async function start(isStatic: boolean) {
+    // "Make a static sticker" bisa ditekan selagi keyboard terbuka (mengedit wallet penerima), padahal
+    // error-nya tampil di footer yang disembunyikan selama keyboard terbuka.
+    Keyboard.dismiss();
     setError(null);
     let recipientKey: PublicKey;
     try {
@@ -80,11 +101,17 @@ export function MerchantScreen() {
       setError('Invalid merchant wallet address.');
       return;
     }
-    const invoice = createInvoice(recipientKey, isStatic ? undefined : amount, label.trim());
+    // Keypad bisa berisi "5." (desimal belum diketik); yang ditulis ke stiker harus "5", karena
+    // "amount=5." ditolak aplikasi pembeli.
+    const invoiceAmount = isStatic ? undefined : normalizeAmount(amount);
+    const invoice = createInvoice(recipientKey, invoiceAmount, label.trim());
+    // Layar menulis / menunggu / lunas menampilkan nominal yang benar-benar ada di link.
+    if (invoiceAmount) setAmount(invoiceAmount);
     run.current += 1;
     const id = run.current;
     const stale = () => run.current !== id;
     setLink(invoice.url);
+    setStaticSticker(isStatic);
 
     setStep('writing');
     try {
@@ -118,14 +145,44 @@ export function MerchantScreen() {
     }
   }
 
-  function reset(clearAmount = false) {
+  const reset = useCallback((clearAmount = false) => {
     run.current += 1; // hentikan tulis NFC / polling milik tagihan yang sedang berjalan
     cancelNfc();
     setStep('form');
     setSignature(null);
     setLink('');
     if (clearAmount) setAmount('');
-  }
+  }, []);
+
+  // Langkah terkini untuk listener di bawah (dibaca saat event, bukan saat render).
+  const stepRef = useRef(step);
+  useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
+
+  // Tombol back Android: batalkan / tutup tagihan yang sedang tampil, bukan keluar app.
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        const current = stepRef.current;
+        if (current === 'form') return false;
+        reset(current === 'paid');
+        return true;
+      });
+      return () => sub.remove();
+    }, [reset]),
+  );
+
+  // Pindah tab saat menulis stiker: batalkan penulisan NFC. Menunggu pembayaran tetap berjalan,
+  // jadi pembayaran yang masuk tetap terlihat (dan bergetar) walau sedang di tab lain.
+  const navigation = useNavigation();
+  useEffect(
+    () =>
+      navigation.addListener('blur', () => {
+        if (stepRef.current === 'writing') reset();
+      }),
+    [navigation, reset],
+  );
 
   /* ---------------- Lunas ---------------- */
   if (step === 'paid') {
@@ -143,7 +200,9 @@ export function MerchantScreen() {
           <Divider />
           <Row label="Transaction" value={signature ? shortAddress(signature) : '-'} />
         </Card>
-        <Button title="New invoice" onPress={() => reset(true)} />
+        <TabFooter>
+          <Button title="New invoice" onPress={() => reset(true)} />
+        </TabFooter>
       </View>
     );
   }
@@ -172,7 +231,12 @@ export function MerchantScreen() {
 
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           <TapTarget active={step === 'waiting'} label={title} sublabel={sub} size={124} />
-          {step !== 'static-written' && <BigAmount value={amount} unit="USDC" size={40} />}
+          {staticSticker ? (
+            // Sesudah ditulis, keterangan "Static sticker ready" di atas sudah menjelaskannya.
+            step === 'writing' ? <Text style={styles.label}>No amount · customers enter it when they tap</Text> : null
+          ) : (
+            <BigAmount value={amount} unit="USDC" size={40} />
+          )}
         </View>
 
         {link ? (
@@ -185,11 +249,9 @@ export function MerchantScreen() {
           </Card>
         ) : null}
 
-        <Button
-          title={step === 'static-written' ? 'Done' : 'Cancel'}
-          variant="secondary"
-          onPress={() => reset()}
-        />
+        <TabFooter>
+          <Button title={step === 'static-written' ? 'Done' : 'Cancel'} variant="secondary" onPress={() => reset()} />
+        </TabFooter>
       </View>
     );
   }
@@ -197,12 +259,9 @@ export function MerchantScreen() {
   /* ---------------- Form tagihan + keypad ---------------- */
   return (
     <View style={styles.screen}>
-      <View style={{ gap: 8, marginTop: 6 }}>
-        <Text style={styles.heroLeft}>Accept{'\n'}payments</Text>
-        <Text style={styles.subtitle}>
-          Enter an amount, write it to an NFC sticker, and customers just tap. You receive USDC ({CLUSTER}).
-        </Text>
-      </View>
+      {/* Tanpa teks penjelasan kecil di bawah judul: busur portal di latar lewat tepat di sana dan
+          membuatnya tidak terbaca. Langkahnya sudah jelas dari label nominal dan tombol tulis stiker. */}
+      <Text style={[styles.heroLeft, { marginTop: 6 }]}>Accept payments</Text>
 
       <Card style={{ gap: 16 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -225,15 +284,20 @@ export function MerchantScreen() {
         </View>
 
         {editingRecipient && (
-          <TextInput
-            style={styles.input}
-            value={recipient}
-            onChangeText={setRecipient}
-            placeholder="Solana wallet address that receives USDC"
-            placeholderTextColor={colors.faint}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
+          <>
+            <TextInput
+              style={styles.input}
+              value={recipient}
+              onChangeText={changeRecipient}
+              placeholder="Solana wallet address that receives USDC"
+              placeholderTextColor={colors.faint}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {myAddress && recipient.trim() !== myAddress ? (
+              <Chip label="Use my wallet" right={shortAddress(myAddress)} onPress={() => changeRecipient(myAddress)} />
+            ) : null}
+          </>
         )}
 
         <View style={{ alignItems: 'center', gap: 4, paddingVertical: 6 }}>
@@ -244,20 +308,23 @@ export function MerchantScreen() {
         <Keypad onKey={(k) => setAmount((v) => applyKey(v, k))} />
       </Card>
 
-      <ErrorBanner message={error} />
-      <View style={{ flex: 1, minHeight: 4 }} />
-
-      <Button
-        title="Write invoice to NFC sticker"
-        onPress={() => start(false)}
-        disabled={!recipient || !(Number(amount) > 0)}
-      />
+      <View style={{ flex: 1 }} />
       <Button
         title="Make a static sticker (no amount)"
         variant="ghost"
         onPress={() => start(true)}
         disabled={!recipient}
       />
+
+      {/* Tombol utama (dan error-nya) tetap di atas tab bar, walau keypad mendorong isi ke bawah. */}
+      <TabFooter>
+        <ErrorBanner message={error} numberOfLines={3} />
+        <Button
+          title="Write invoice to NFC sticker"
+          onPress={() => start(false)}
+          disabled={!recipient || !(Number(amount) > 0)}
+        />
+      </TabFooter>
     </View>
   );
 }

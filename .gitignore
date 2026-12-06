@@ -49,6 +49,10 @@ yarn-error.*
 *.apk
 *.aab
 *.ipa
+# cache build Gradle dari modul native lokal (modules/*/android)
+modules/*/android/build/
+modules/*/android/.gradle/
+modules/*/android/.cxx/
 
 # kredensial signing: keystore dan password dari EAS lokal
 *.keystore

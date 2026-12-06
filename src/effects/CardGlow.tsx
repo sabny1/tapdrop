@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { memo, useContext, useState } from 'react';
 import { PixelRatio } from 'react-native';
 import { Canvas, Fill, Shader, Skia } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 import { CARD_GLOW_SKSL, cardGlowUniforms } from './cardGlowShader';
-import { useEffectClock } from './useEffectClock';
+import { ContentHiddenContext, useEffectTime } from './EffectClock';
 
 const effect = Skia.RuntimeEffect.Make(CARD_GLOW_SKSL);
 
@@ -11,14 +11,21 @@ const effect = Skia.RuntimeEffect.Make(CARD_GLOW_SKSL);
  * Lapisan glow di atas latar kartu (di bawah isinya): cahaya ungu dan cyan yang terus berputar
  * mengelilingi tepi, plus border yang menyala di dekatnya. Ukurannya = border box kartu, jadi
  * digeser sebesar tebal border supaya menutupi border juga.
+ * memo: kartu ikut re-render setiap layar re-render (mis. tiap tombol keypad); tanpa memo, Skia
+ * merekam ulang scene dan menggambar ulang kanvas di luar jadwal jam.
  */
-export function CardGlow(props: { width: number; height: number; radius: number; border?: number }) {
+export const CardGlow = memo(function CardGlow(props: { width: number; height: number; radius: number; border?: number }) {
   const { width, height, radius } = props;
   const border = props.border ?? 1;
   const [phase] = useState(() => Math.random());
-  const time = useEffectClock();
+  const ambient = useEffectTime('ambient');
+  // Kartu sedang tidak terlihat (tertutup intro, atau tab-nya tidak dibuka): glow berhenti.
+  const hidden = useContext(ContentHiddenContext);
   const dpr = PixelRatio.get();
-  const uniforms = useDerivedValue(() => cardGlowUniforms(time.value, width, height, radius, phase, dpr));
+  // Angka primitif: selama tersembunyi nilainya tetap 0 dan shared value yang tidak berubah tidak
+  // memicu apa-apa, jadi uniform tidak dihitung dan kanvas tidak digambar ulang.
+  const t = useDerivedValue(() => (hidden.get() ? 0 : ambient.get()));
+  const uniforms = useDerivedValue(() => cardGlowUniforms(t.value, width, height, radius, phase, dpr));
 
   if (!effect) return null;
   return (
@@ -31,4 +38,4 @@ export function CardGlow(props: { width: number; height: number; radius: number;
       </Fill>
     </Canvas>
   );
-}
+});

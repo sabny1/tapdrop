@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -12,10 +12,14 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
+import { useAnimatedReaction, type SharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 import { CardGlow } from './effects/CardGlow';
+import { ContentHiddenContext } from './effects/EffectClock';
 import { PortalBackdrop, portalEffect } from './effects/PortalBackdrop';
 
-// UI memakai komponen bawaan React Native; efek bergerak (latar portal, glow kartu, intro kaca)
+// UI memakai komponen bawaan React Native; efek bergerak (latar portal, glow kartu, intro tetes air)
 // digambar dengan Skia di src/effects. Mengubah shader/JS cukup lewat Fast Refresh, tapi
 // menambah library native baru tetap butuh build ulang.
 
@@ -54,9 +58,12 @@ export const radius = { sm: 14, md: 20, lg: 28, pill: 999 };
 // Dibuat oleh scripts/gen-bg.mjs; dipakai kalau shader portal tidak bisa di-compile.
 const BG_IMAGE = require('../assets/bg-glass.png');
 
-/** Latar seluruh layar. `focus` 'intro': cincin portal membingkai logo intro; 'app': busur di atas. */
-export function Backdrop({ focus = 'app' }: { focus?: 'intro' | 'app' }) {
-  if (portalEffect) return <PortalBackdrop focus={focus} />;
+/**
+ * Latar seluruh layar. `focus` 'intro': cincin portal membingkai logo intro; 'app': busur di atas.
+ * `grow`: lihat PortalBackdrop (cincin intro yang tumbuh dari titik jatuhnya tetes).
+ */
+export function Backdrop({ focus = 'app', grow }: { focus?: 'intro' | 'app'; grow?: SharedValue<number> }) {
+  if (portalEffect) return <PortalBackdrop focus={focus} grow={grow} />;
   // Image dari require() otomatis diberi width/height sesuai ukuran file (270x600 dp),
   // yang mengalahkan left/right/bottom absoluteFill. Jadi bungkus dengan View absoluteFill
   // dan regangkan gambarnya 100% terhadap View itu.
@@ -117,6 +124,8 @@ export function Button(props: {
       <Pressable
         onPress={props.onPress}
         disabled={disabled}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !!disabled, busy: !!props.loading }}
         onPressIn={() => animate(0.97)}
         onPressOut={() => animate(1)}
         style={[
@@ -222,6 +231,8 @@ export function Card(props: { children: React.ReactNode; style?: StyleProp<ViewS
  * Android supaya dialog ikut gaya app. Tap di luar panel atau tombol back untuk menutup.
  */
 export function Sheet(props: { visible: boolean; onClose: () => void; children: React.ReactNode }) {
+  // Jarak dari bawah = tinggi navigation bar (gesture atau 3 tombol) + sedikit ruang.
+  const insets = useSafeAreaInsets();
   const lift = useState(() => new Animated.Value(0))[0];
   useEffect(() => {
     if (!props.visible) return;
@@ -241,8 +252,19 @@ export function Sheet(props: { visible: boolean; onClose: () => void; children: 
       navigationBarTranslucent
       onRequestClose={props.onClose}
     >
-      <Pressable style={s.sheetScrim} onPress={props.onClose} accessibilityLabel="Close" />
-      <Animated.View pointerEvents="box-none" style={[s.sheetWrap, { transform: [{ translateY }] }]}>
+      {/* Disembunyikan dari TalkBack: kalau tidak, ia jadi fokus pertama dan menangkap sentuhan
+          di bagian kartu yang bukan teks. Tetap bisa ditutup lewat Back atau tombol Cancel. */}
+      <Pressable
+        style={s.sheetScrim}
+        onPress={props.onClose}
+        accessible={false}
+        focusable={false}
+        importantForAccessibility="no"
+      />
+      <Animated.View
+        pointerEvents="box-none"
+        style={[s.sheetWrap, { paddingBottom: insets.bottom + 12, transform: [{ translateY }] }]}
+      >
         <Card style={s.sheet}>{props.children}</Card>
       </Animated.View>
     </Modal>
@@ -287,12 +309,38 @@ export function Pill({ label, tone = 'neutral' }: { label: string; tone?: 'neutr
   );
 }
 
-export function ErrorBanner({ message }: { message: string | null }) {
+/**
+ * Pesan gagal. `numberOfLines`: dipotong sekian baris, untuk footer tombol utama yang tidak ikut
+ * digulir (pesan panjang tidak boleh menghabiskan layar kecil); tap untuk membaca seluruhnya.
+ */
+export function ErrorBanner({ message, numberOfLines }: { message: string | null; numberOfLines?: number }) {
+  // Hanya pesan yang di-tap yang dibuka penuh; pesan berikutnya kembali dipotong.
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  if (!message) return null;
+  const clipped = !!numberOfLines && openFor !== message;
+  const body = (
+    <>
+      <Text style={s.errorIcon}>!</Text>
+      <Text style={s.errorText} numberOfLines={clipped ? numberOfLines : undefined}>
+        {message}
+      </Text>
+    </>
+  );
+  if (!numberOfLines) return <View style={s.errorBanner}>{body}</View>;
+  return (
+    <Pressable style={s.errorBanner} onPress={() => setOpenFor((cur) => (cur === message ? null : message))}>
+      {body}
+    </Pressable>
+  );
+}
+
+/** Pesan informasi (bukan kegagalan), mis. wallet masih kosong. */
+export function Notice({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <View style={s.errorBanner}>
-      <Text style={s.errorIcon}>!</Text>
-      <Text style={s.errorText}>{message}</Text>
+    <View style={[s.errorBanner, { backgroundColor: colors.warnSoft }]}>
+      <Text style={[s.errorIcon, { backgroundColor: colors.warn }]}>i</Text>
+      <Text style={[s.errorText, { color: colors.warn }]}>{message}</Text>
     </View>
   );
 }
@@ -525,8 +573,19 @@ export function TapTarget(props: {
   const size = props.size ?? 150;
   const rings = useState(() => [0, 1, 2].map(() => new Animated.Value(0)))[0];
   const breathe = useState(() => new Animated.Value(0))[0];
+  // Tab-nya sedang tidak tampil (mis. menunggu pembayaran sambil buka Profile): gelombang berhenti.
+  // Animasi native tetap memaksa layar digambar ulang tiap frame walau tidak terlihat.
+  const hiddenValue = useContext(ContentHiddenContext);
+  const [hidden, setHidden] = useState(false);
+  useAnimatedReaction(
+    () => hiddenValue.get(),
+    (now, before) => {
+      if (now !== before) scheduleOnRN(setHidden, now);
+    },
+  );
 
   useEffect(() => {
+    if (hidden) return;
     const loops = rings.map((v, i) =>
       Animated.loop(
         Animated.sequence([
@@ -554,7 +613,7 @@ export function TapTarget(props: {
       breath.stop();
       rings.forEach((r) => r.setValue(0));
     };
-  }, [props.active, rings, breathe]);
+  }, [props.active, hidden, rings, breathe]);
 
   const coreScale = breathe.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
 
@@ -711,8 +770,8 @@ const s = StyleSheet.create({
     gap: 12,
   },
   sheetScrim: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.62)' },
-  // paddingBottom memberi ruang untuk garis gesture / navigation bar.
-  sheetWrap: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: 12, paddingBottom: 34 },
+  // paddingBottom (dari safe area) memberi ruang untuk garis gesture / navigation bar.
+  sheetWrap: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: 12 },
   sheet: { backgroundColor: '#111115', padding: 20, gap: 14 },
   sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
   sectionLabel: { color: colors.text, fontSize: 16, fontWeight: '700' },
@@ -779,10 +838,11 @@ const s = StyleSheet.create({
   listSub: { color: colors.muted, fontSize: 13 },
   listValue: { color: colors.muted, fontSize: 14, fontWeight: '500' },
   chevron: { color: colors.faint, fontSize: 24, marginTop: -3 },
-  keypad: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 },
+  // Tinggi tombol ±51 dp (tetap di atas 48 dp): keypad + tombol utama muat di atas tab bar.
+  keypad: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
   key: {
     width: '31.5%',
-    paddingVertical: 14,
+    paddingVertical: 11,
     borderRadius: radius.sm,
     backgroundColor: colors.surface2,
     borderWidth: 1,

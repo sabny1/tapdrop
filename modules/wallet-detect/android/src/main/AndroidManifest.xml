@@ -1,0 +1,20 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+    Android 11+ menyembunyikan app lain dari PackageManager kecuali dideklarasikan di sini.
+    solana-wallet: = semua wallet Mobile Wallet Adapter; https = untuk mengecek ke mana App Link
+    Solana Mobile diarahkan (wallet atau browser). Keduanya juga sudah ada dari library MWA dan
+    Expo, tapi ditulis lagi supaya modul ini berdiri sendiri; manifest merger menggabungkannya.
+  -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="solana-wallet" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <category android:name="android.intent.category.BROWSABLE" />
+      <data android:scheme="https" />
+    </intent>
+  </queries>
+</manifest>
