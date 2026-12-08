@@ -3,10 +3,11 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { AppProviders } from '../components/app-providers';
 import { ContentHiddenContext, EffectClockProvider } from '../effects/EffectClock';
 import { IntroSplash } from '../IntroSplash';
 import { IntroHoldsLogoContext, IntroStageContext, type IntroStage } from '../introStage';
-import { SessionProvider, useSession } from '../session';
+import { useSession } from '../session';
 import { Backdrop, colors } from '../ui';
 
 // Latar portal digambar sekali di sini, di belakang navigator, jadi semua layar harus transparan.
@@ -29,6 +30,9 @@ const SCREEN_OPTIONS = {
   contentStyle: { backgroundColor: 'transparent' },
 } as const;
 
+/** Halaman yang dibuka di atas tab app (Assets, detail koin): masuk dari kanan, keluar ke kanan. */
+const PUSHED_OPTIONS = { animation: 'slide_from_right' } as const;
+
 /** Lama layar lama memudar sebelum login/logout menukar layar, dan lama layar baru muncul (ms). */
 const SWAP_OUT_MS = 200;
 const SWAP_IN_MS = 260;
@@ -37,9 +41,9 @@ export default function RootLayout() {
   return (
     // Satu jam untuk semua efek Skia yang terus bergerak (latar portal, glow kartu, juga di Sheet).
     <EffectClockProvider>
-      <SessionProvider>
+      <AppProviders>
         <RootNavigator />
-      </SessionProvider>
+      </AppProviders>
     </EffectClockProvider>
   );
 }
@@ -56,14 +60,17 @@ function RootNavigator() {
     stage: 'intro',
     holdLogo: false,
   });
-  const leaveIntro = useCallback((revealDone: boolean) => {
+  const leaveIntro = useCallback((logoDone: boolean) => {
     // Logo intro ditahan hanya kalau layar login ada di bawahnya (salinannya identik) dan logonya
-    // sudah selesai muncul. Dilewati di tengah jalan: logo intro memudar biasa ke logo login.
-    const holdLogo = revealDone && statusRef.current === 'signedOut';
+    // sudah utuh. Dilewati sebelum itu: logo intro memudar biasa ke logo login.
+    const holdLogo = logoDone && statusRef.current === 'signedOut';
     setIntro((cur) => (cur.stage === 'intro' ? { stage: 'leaving', holdLogo } : cur));
   }, []);
   const endIntro = useCallback(() => setIntro((cur) => ({ ...cur, stage: 'app' })), []);
   const { stage, holdLogo } = intro;
+  // Latar portal sudah tampil di layar; intro menunggu ini (lihat `canStart` di IntroSplash).
+  const [backdropShown, setBackdropShown] = useState(false);
+  const onBackdropShown = useCallback(() => setBackdropShown(true), []);
   // Selama intro isi app tertutup, jadi animasinya (glow kartu dll.) dijeda.
   const introHidden = useSharedValue(stage === 'intro');
   useEffect(() => {
@@ -83,7 +90,11 @@ function RootNavigator() {
     <View style={s.root}>
       <StatusBar style="light" />
       {/* Belum login: cincin portal tetap membingkai logo (layar login melanjutkan intro). */}
-      <Backdrop focus={stage === 'intro' || status !== 'signedIn' ? 'intro' : 'app'} grow={ringGrow} />
+      <Backdrop
+        focus={stage === 'intro' || status !== 'signedIn' ? 'intro' : 'app'}
+        grow={ringGrow}
+        onReady={onBackdropShown}
+      />
 
       <ThemeProvider value={NAV_THEME}>
         <IntroStageContext.Provider value={stage}>
@@ -102,6 +113,7 @@ function RootNavigator() {
         <IntroSplash
           leaving={stage === 'leaving'}
           holdLogo={holdLogo}
+          canStart={backdropShown && status !== 'restoring'}
           ringGrow={ringGrow}
           onLeave={leaveIntro}
           onDone={endIntro}
@@ -142,6 +154,10 @@ function AppStack({ signedIn }: { signedIn: boolean }) {
         </Stack.Protected>
         <Stack.Protected guard={shown}>
           <Stack.Screen name="(tabs)" />
+          {/* Satu salinan per halaman (Assets, satu koin, atau satu struk): ketukan ganda tidak membuka dua kali. */}
+          <Stack.Screen name="assets/index" options={PUSHED_OPTIONS} dangerouslySingular />
+          <Stack.Screen name="assets/[id]" options={PUSHED_OPTIONS} dangerouslySingular />
+          <Stack.Screen name="history/[signature]" options={PUSHED_OPTIONS} dangerouslySingular />
         </Stack.Protected>
       </Stack>
     </Animated.View>

@@ -61,6 +61,12 @@ export function TabScreen({ children }: { children: React.ReactNode }) {
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
             showsVerticalScrollIndicator={false}
+            // Android: isi yang lanjut ke bawah tombol footer memudar di tepi bawah, bukan terpotong tajam
+            // (dulu ujung atas huruf "Powered by CoinGecko API" / tombol stiker nongol di atas footer). Di RN
+            // fade-nya selalu aktif, tidak ikut posisi scroll; aman karena styles.screen punya paddingBottom
+            // 28 > 16, jadi saat digulir mentok isi terakhir tetap di luar pita fade. Angka 0 (bukan
+            // undefined) supaya fade benar-benar mati lagi saat footer hilang (mis. keyboard terbuka).
+            fadingEdgeLength={showFooter ? { start: 0, end: 16 } : 0}
             refreshControl={
               <RefreshControl
                 // Selalu dipasang (melepasnya akan me-remount layar); cukup dimatikan.

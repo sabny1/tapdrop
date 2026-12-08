@@ -1,18 +1,23 @@
-import { transact, type Web3MobileWallet } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
 import { PublicKey, VersionedTransaction } from '@solana/web3.js';
+import {
+  transact,
+  type MobileWalletProviderState,
+  type Web3MobileWallet,
+  type WalletAuthorization,
+} from '@wallet-ui/react-native-web3js';
 import { Buffer } from 'buffer';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { getMwaWallets, resolveWalletLink, type InstalledWallet } from '../modules/wallet-detect';
-import { APP_IDENTITY, MWA_CHAIN } from './config';
 
 /**
- * Mobile Wallet Adapter: app kita tidak pernah memegang private key.
- * Wallet di HP (di Seeker: Seed Vault Wallet) yang menampilkan konfirmasi dan menandatangani.
+ * Mobile Wallet Adapter: app kita tidak pernah memegang private key. Wallet di HP (di Seeker: Seed
+ * Vault Wallet) yang menampilkan konfirmasi dan menandatangani.
  *
- * Login = menghubungkan wallet. Supaya tetap masuk setelah app ditutup, alamat publik, auth token
- * dari wallet, dan wallet mana yang dipakai disimpan di SecureStore. Auth token bukan kunci:
- * wallet tetap meminta persetujuan untuk setiap transaksi.
+ * Izin wallet (akun + auth token) dipegang MobileWalletProvider dari template Solana Mobile
+ * (@wallet-ui/react-native-web3js), disimpan di SecureStore lewat walletCache.ts. Tapdrop
+ * menambahkan Seeker Connect: wallet dibuka langsung lewat App Link-nya tanpa dialog pilihan
+ * Android, dan akun yang menandatangani dijaga tetap akun yang login di Tapdrop.
  */
 
 /** Cara login. 'seeker': Seed Vault Wallet bawaan Seeker; 'other': wallet pilihan Android. */
@@ -29,6 +34,9 @@ export const SEEKER_WALLET_URI = 'https://connect.solanamobile.com';
 /** HP Solana Seeker (Build.MODEL). Hanya untuk tampilan: nilainya bisa dipalsukan. */
 export const IS_SEEKER = Platform.OS === 'android' && Platform.constants.Model === 'Seeker';
 
+/** Tombol Seeker ditekan tapi Android tidak (lagi) mengarahkan App Link-nya ke wallet. */
+export const SEEKER_WALLET_UNAVAILABLE = 'TAPDROP_SEEKER_WALLET_UNAVAILABLE';
+
 export type WalletSession = {
   publicKey: PublicKey;
   method: LoginMethod;
@@ -36,41 +44,32 @@ export type WalletSession = {
   walletName: string | null;
 };
 
-type StoredSession = WalletSession & {
-  authToken: string;
+/** Wallet mana yang dipakai login. Disimpan terpisah dari izin wallet milik MobileWalletProvider. */
+export type WalletInfo = {
+  method: LoginMethod;
+  walletName: string | null;
   /** wallet_uri_base dari wallet (App Link-nya), hanya kalau Android mengarahkannya ke wallet MWA. */
   walletUri: string | null;
   /** Package wallet yang dipakai saat login, kalau diketahui. */
   walletPackage: string | null;
 };
 
-type Authorization = Awaited<ReturnType<Web3MobileWallet['authorize']>>;
+/** Bagian MobileWalletProvider yang dipakai di sini (dari useMobileWallet()). */
+export type WalletContext = Pick<MobileWalletProviderState, 'store' | 'chain' | 'identity'>;
+
+type AuthorizationResult = Awaited<ReturnType<Web3MobileWallet['authorize']>>;
 type AssociationConfig = { baseUri: string } | undefined;
 
-const STORE_KEY = 'tappay.wallet-session';
+const INFO_KEY = 'tapdrop.wallet-info';
+/** Sesi dari versi sebelum template (wallet.ts menyimpan semuanya sendiri). Dihapus, tidak dipakai lagi. */
+const LEGACY_SESSION_KEY = 'tappay.wallet-session';
 const AUTHORIZATION_FAILED = -1; // kode protokol MWA: auth token ditolak / izin ditolak
 
-/** Tombol Seeker ditekan tapi Android tidak (lagi) mengarahkan App Link-nya ke wallet. */
-export const SEEKER_WALLET_UNAVAILABLE = 'TAPDROP_SEEKER_WALLET_UNAVAILABLE';
-
-let session: StoredSession | null = null;
-let restoring: Promise<void> | null = null;
-
-function publicSession(s: StoredSession): WalletSession {
-  return { publicKey: s.publicKey, method: s.method, walletName: s.walletName };
-}
-
-function parseSession(raw: string): StoredSession | null {
+function parseInfo(raw: string): WalletInfo | null {
   try {
     const saved = JSON.parse(raw) as Record<string, unknown>;
     const text = (v: unknown) => (typeof v === 'string' && v ? v : null);
-    const authToken = text(saved.authToken);
-    const address = text(saved.publicKey);
-    if (!authToken || !address) return null;
     return {
-      authToken,
-      publicKey: new PublicKey(address),
-      // Sesi dari versi lama (sebelum ada login) tidak menyimpan metode: anggap wallet biasa.
       method: saved.method === 'seeker' ? 'seeker' : 'other',
       walletName: text(saved.walletName),
       walletUri: text(saved.walletUri),
@@ -81,22 +80,16 @@ function parseSession(raw: string): StoredSession | null {
   }
 }
 
-function storeSession(s: StoredSession) {
-  session = s;
-  SecureStore.setItemAsync(STORE_KEY, JSON.stringify({ ...s, publicKey: s.publicKey.toBase58() })).catch(() => {});
+/** Wallet yang dipakai login terakhir (null kalau belum ada atau tidak terbaca). */
+export async function loadWalletInfo(): Promise<WalletInfo | null> {
+  SecureStore.deleteItemAsync(LEGACY_SESSION_KEY).catch(() => {});
+  const raw = await SecureStore.getItemAsync(INFO_KEY).catch(() => null);
+  return raw ? parseInfo(raw) : null;
 }
 
-/**
- * Muat sesi yang tersimpan (penyimpanan dibaca sekali setiap app dibuka).
- * Selalu mengembalikan sesi terkini, termasuk wallet yang baru dihubungkan.
- */
-export function restoreWallet(): Promise<WalletSession | null> {
-  restoring ??= SecureStore.getItemAsync(STORE_KEY)
-    .then((raw) => {
-      if (raw && !session) session = parseSession(raw);
-    })
-    .catch(() => {});
-  return restoring.then(() => (session ? publicSession(session) : null));
+export function saveWalletInfo(info: WalletInfo | null) {
+  const done = info ? SecureStore.setItemAsync(INFO_KEY, JSON.stringify(info)) : SecureStore.deleteItemAsync(INFO_KEY);
+  done.catch(() => {});
 }
 
 export type WalletOptions = {
@@ -119,18 +112,18 @@ function verifiedWalletLink(uri: string | undefined): InstalledWallet | null {
 }
 
 /**
- * Cara membuka wallet milik sesi ini. Target pasti (tanpa dialog pilihan) hanya dipakai kalau
+ * Cara membuka wallet yang dipakai login. Target pasti (tanpa dialog pilihan) hanya dipakai kalau
  * Android saat ini masih mengarahkannya ke wallet yang sama; kalau tidak, Android yang memilih.
  */
-function associationFor(s: StoredSession | null): AssociationConfig {
-  if (!s) return undefined;
-  if (s.walletUri) {
-    const target = resolveWalletLink(s.walletUri);
-    if (target && (!s.walletPackage || target.packageName === s.walletPackage)) return { baseUri: s.walletUri };
+function associationFor(info: WalletInfo | null): AssociationConfig {
+  if (!info) return undefined;
+  if (info.walletUri) {
+    const target = resolveWalletLink(info.walletUri);
+    if (target && (!info.walletPackage || target.packageName === info.walletPackage)) return { baseUri: info.walletUri };
   }
-  if (s.method === 'seeker') {
+  if (info.method === 'seeker') {
     const target = resolveWalletLink(SEEKER_WALLET_URI);
-    if (target && (!s.walletPackage || target.packageName === s.walletPackage)) return { baseUri: SEEKER_WALLET_URI };
+    if (target && (!info.walletPackage || target.packageName === info.walletPackage)) return { baseUri: SEEKER_WALLET_URI };
   }
   return undefined;
 }
@@ -140,17 +133,30 @@ const short = (key: PublicKey) => {
   return `${s.slice(0, 4)}…${s.slice(-4)}`;
 };
 
-function accountOf(auth: Authorization): PublicKey {
-  const account = auth.accounts[0];
-  if (!account) throw new Error('The wallet didn’t share an account. Try again.');
-  return new PublicKey(Buffer.from(account.address, 'base64'));
+/**
+ * Jawaban authorize dari wallet dalam bentuk yang disimpan MobileWalletProvider. Akun `prefer`
+ * dipilih kalau wallet mengizinkannya; kalau tidak, akun pertama.
+ */
+function toAuthorization(result: AuthorizationResult, prefer?: PublicKey): WalletAuthorization {
+  const accounts = result.accounts.map((account) => {
+    const address = new PublicKey(Buffer.from(account.address, 'base64'));
+    return { address, addressBase64: account.address, label: account.label, publicKey: address };
+  });
+  const first = accounts[0];
+  if (!first) throw new Error('The wallet didn’t share an account. Try again.');
+  const selectedAccount = (prefer && accounts.find((a) => a.address.equals(prefer))) || first;
+  return { accounts, authToken: result.auth_token, selectedAccount };
 }
 
 /**
  * Login: minta izin ke wallet. 'seeker' membuka Seed Vault Wallet langsung lewat App Link
  * Solana Mobile; 'other' membiarkan Android memilih (dialog pilihan, atau wallet default).
+ * Hasilnya belum disimpan: pemanggil yang menyimpannya ke MobileWalletProvider.
  */
-export async function connectWallet(method: LoginMethod): Promise<WalletSession> {
+export async function connectWallet(
+  { chain, identity }: WalletContext,
+  method: LoginMethod,
+): Promise<{ authorization: WalletAuthorization; info: WalletInfo }> {
   // Tombol Seeker hanya tampil kalau link-nya terverifikasi; dicek lagi tepat sebelum dipakai
   // supaya tidak pernah membuka browser (mis. wallet baru saja dihapus).
   const seeker = method === 'seeker' ? resolveWalletLink(SEEKER_WALLET_URI) : null;
@@ -162,72 +168,62 @@ export async function connectWallet(method: LoginMethod): Promise<WalletSession>
   const config: AssociationConfig = seeker ? { baseUri: SEEKER_WALLET_URI } : undefined;
 
   return transact(async (wallet) => {
-    const auth = await wallet.authorize({ chain: MWA_CHAIN, identity: APP_IDENTITY });
-    const publicKey = accountOf(auth);
-    const link = verifiedWalletLink(auth.wallet_uri_base);
+    const result = await wallet.authorize({ chain, identity });
+    const authorization = toAuthorization(result);
+    const link = verifiedWalletLink(result.wallet_uri_base);
     const installed = getMwaWallets();
     const only = installed?.length === 1 ? installed[0] : null;
-    const next: StoredSession = {
-      authToken: auth.auth_token,
-      publicKey,
+    const info: WalletInfo = {
       method,
       // Lewat dialog pilihan Android, wallet yang dipilih hanya diketahui dari App Link-nya
       // atau kalau cuma ada satu wallet terpasang.
       walletName: seeker?.label ?? link?.label ?? only?.label ?? null,
-      walletUri: link ? (auth.wallet_uri_base ?? null) : null,
+      walletUri: link ? (result.wallet_uri_base ?? null) : null,
       walletPackage: seeker?.packageName ?? link?.packageName ?? only?.packageName ?? null,
     };
-    storeSession(next);
-    return publicSession(next);
+    return { authorization, info };
   }, config);
-}
-
-/** Logout: lupakan wallet di HP ini (izin di aplikasi wallet tidak diubah). */
-export async function disconnectWallet(): Promise<void> {
-  session = null;
-  restoring = Promise.resolve();
-  await SecureStore.deleteItemAsync(STORE_KEY).catch(() => {});
-}
-
-/**
- * Minta izin ulang dengan auth token tersimpan (wallet biasanya tidak bertanya lagi). Akunnya wajib
- * `expected`: kalau wallet menjawab dengan akun lain, sesi tidak diubah supaya akun di Tapdrop
- * tidak berganti diam-diam.
- */
-async function reauthorize(wallet: Web3MobileWallet, current: StoredSession | null, expected: PublicKey) {
-  const params = { chain: MWA_CHAIN, identity: APP_IDENTITY } as const;
-  let auth: Authorization | null = null;
-  if (current?.authToken) {
-    try {
-      auth = await wallet.authorize({ ...params, auth_token: current.authToken });
-    } catch (e) {
-      // Token lama ditolak (mis. izin dicabut di wallet): minta izin baru sekali.
-      if ((e as { code?: unknown })?.code !== AUTHORIZATION_FAILED) throw e;
-    }
-  }
-  auth ??= await wallet.authorize(params);
-  const publicKey = accountOf(auth);
-  if (!publicKey.equals(expected)) {
-    throw new Error(
-      `The active wallet account (${short(publicKey)}) doesn’t match the one in Tapdrop (${short(expected)}). ` +
-        'Switch accounts in your wallet, or log out and connect again.',
-    );
-  }
-  // Token baru dari wallet. Jangan hidupkan lagi sesi yang sudah logout selama wallet terbuka.
-  if (current && session === current) storeSession({ ...current, authToken: auth.auth_token, publicKey });
 }
 
 /**
  * Wallet menandatangani lalu mengirim transaksi. Mengembalikan signature (base58).
- * `minContextSlot` wajib diisi: tanpa itu Phantom terbuka tapi layar persetujuannya tidak
+ *
+ * Izin diminta ulang dengan auth token tersimpan (wallet biasanya tidak bertanya lagi). Akun yang
+ * menandatangani wajib fee payer transaksi (akun yang login): kalau wallet menjawab dengan akun lain,
+ * transaksi tidak dikirim dan izin tersimpan tidak diubah, supaya akun di Tapdrop tidak berganti
+ * diam-diam. `minContextSlot` wajib diisi: tanpa itu Phantom terbuka tapi layar persetujuannya tidak
  * pernah muncul (solana-mobile/mobile-wallet-adapter#1146).
  */
-export async function signAndSend(tx: VersionedTransaction, minContextSlot: number): Promise<string> {
-  const current = session;
+export async function signAndSend(
+  { store, chain, identity }: WalletContext,
+  info: WalletInfo | null,
+  tx: VersionedTransaction,
+  minContextSlot: number,
+): Promise<string> {
+  const expected = tx.message.staticAccountKeys[0];
+  const authToken = store.$authToken.get();
   return transact(async (wallet) => {
-    // Fee payer = akun pembeli yang dipakai waktu transaksi dibangun.
-    await reauthorize(wallet, current, tx.message.staticAccountKeys[0]);
+    let result: AuthorizationResult | null = null;
+    if (authToken) {
+      try {
+        result = await wallet.authorize({ chain, identity, auth_token: authToken });
+      } catch (e) {
+        // Token lama ditolak (mis. izin dicabut di wallet): minta izin baru sekali.
+        if ((e as { code?: unknown })?.code !== AUTHORIZATION_FAILED) throw e;
+      }
+    }
+    result ??= await wallet.authorize({ chain, identity });
+    const authorization = toAuthorization(result, expected);
+    const signer = authorization.selectedAccount.address;
+    if (!signer.equals(expected)) {
+      throw new Error(
+        `The active wallet account (${short(signer)}) doesn’t match the one in Tapdrop (${short(expected)}). ` +
+          'Switch accounts in your wallet, or log out and connect again.',
+      );
+    }
+    // Token baru dari wallet. Jangan hidupkan lagi sesi yang sudah logout selama wallet terbuka.
+    if (authToken && store.$authToken.get() === authToken) await store.persist(authorization);
     const [signature] = await wallet.signAndSendTransactions({ transactions: [tx], minContextSlot });
     return signature;
-  }, associationFor(current));
+  }, associationFor(info));
 }

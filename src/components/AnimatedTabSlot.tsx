@@ -1,5 +1,6 @@
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { router, type Href } from 'expo-router';
 import { TabSlot, type TabsDescriptor, type TabsSlotRenderOptions } from 'expo-router/ui';
 import Animated, {
   Easing,
@@ -40,7 +41,19 @@ export type TabSelection = {
   position: SharedValue<number>;
   /** Tombol tab `index` ditekan (sebelum navigasinya dijalankan). */
   select: (index: number) => void;
+  /** Tab `index` sudah terpasang (TabScene-nya ada), jadi bisa langsung ditampilkan. */
+  isMounted: (index: number) => boolean;
+  /** Dipanggil TabScene saat dipasang (true) dan dilepas (false). */
+  setMounted: (index: number, mounted: boolean) => void;
 };
+
+/** Satu tab: nama route-nya di navigator tab, dan alamatnya. */
+export type TabRoute = { name: string; href: Href };
+
+function moveHighlight(position: SharedValue<number>, index: number) {
+  'worklet';
+  position.set(withSpring(index, SLIDE));
+}
 
 function showTab(selected: SharedValue<number>, fade: SharedValue<number>, position: SharedValue<number>, index: number) {
   'worklet';
@@ -58,13 +71,24 @@ export function useTabSelection(index: number): TabSelection {
   const position = useSharedValue(index);
   // Tab terakhir yang ditekan dan belum terlihat di state navigasi.
   const pending = useRef<{ index: number; at: number } | null>(null);
+  // Bit per tab yang TabScene-nya sedang terpasang.
+  const mounted = useRef(0);
+
+  const isMounted = useCallback((tab: number) => (mounted.current & (1 << tab)) !== 0, []);
+  const setMounted = useCallback((tab: number, on: boolean) => {
+    mounted.current = on ? mounted.current | (1 << tab) : mounted.current & ~(1 << tab);
+  }, []);
 
   const select = useCallback(
     (next: number) => {
       pending.current = { index: next, at: performance.now() };
-      scheduleOnUI(showTab, selected, fade, position, next);
+      // Tab yang belum pernah dipasang belum bisa ditampilkan: tab sekarang tetap tampil (bukan layar
+      // kosong) dan cuma sorotan tab bar yang bergeser. Tab barunya tampil (memudar masuk) lewat efek
+      // di bawah, begitu navigasinya selesai dan tab itu terpasang.
+      if (isMounted(next)) scheduleOnUI(showTab, selected, fade, position, next);
+      else scheduleOnUI(moveHighlight, position, next);
     },
-    [selected, fade, position],
+    [selected, fade, position, isMounted],
   );
 
   // State navigasi berubah (dari tab bar, link, atau tombol back): samakan tampilan. Saat tab ditekan
@@ -76,7 +100,10 @@ export function useTabSelection(index: number): TabSelection {
     scheduleOnUI(showTab, selected, fade, position, index);
   }, [index, selected, fade, position]);
 
-  return useMemo(() => ({ selected, fade, position, select }), [selected, fade, position, select]);
+  return useMemo(
+    () => ({ selected, fade, position, select, isMounted, setMounted }),
+    [selected, fade, position, select, isMounted, setMounted],
+  );
 }
 
 /**
@@ -90,8 +117,17 @@ export function useTabSelection(index: number): TabSelection {
  *   tidak ada zIndex (wadah TabSlot bisa diratakan Fabric, sehingga zIndex tab bisa naik melewati
  *   tab bar dan menelan tap-nya).
  * - Tab lain dipasang di belakang sesaat setelah app tampil, jadi kunjungan pertama pun instan.
+ *
+ * Tab dikenali dari nama route-nya (urutan `tabs` = urutan tombol tab bar), bukan dari urutannya di
+ * state navigasi: expo-router menambahkan route tab ke state dalam urutan pertama kali dikunjungi.
  */
-export function AnimatedTabSlot({ style, selection }: { style?: StyleProp<ViewStyle>; selection: TabSelection }) {
+export function AnimatedTabSlot(props: {
+  style?: StyleProp<ViewStyle>;
+  selection: TabSelection;
+  /** Semua tab, dalam urutan yang sama dengan indeks `selection` dan tombol tab bar. */
+  tabs: readonly TabRoute[];
+}) {
+  const { style, selection, tabs } = props;
   const stage = useIntroStage();
   const [preload, setPreload] = useState(false);
   useEffect(() => {
@@ -99,16 +135,28 @@ export function AnimatedTabSlot({ style, selection }: { style?: StyleProp<ViewSt
     let idle: number | null = null;
     const timer = setTimeout(() => {
       // Tunggu JS thread lengang dulu (mis. selesai merespons tap), supaya tidak terasa tersendat.
-      idle = requestIdleCallback(() => setPreload(true), { timeout: PRELOAD_IDLE_TIMEOUT_MS });
+      idle = requestIdleCallback(
+        () => {
+          setPreload(true);
+          // Tab yang belum pernah dibuka belum ada di state navigasi, jadi belum bisa dipasang:
+          // prefetch menambahkannya (tanpa pindah tab), lalu renderFn memasangnya tersembunyi.
+          tabs.forEach((tab, i) => {
+            if (!selection.isMounted(i)) router.prefetch(tab.href);
+          });
+        },
+        { timeout: PRELOAD_IDLE_TIMEOUT_MS },
+      );
     }, PRELOAD_DELAY_MS);
     return () => {
       clearTimeout(timer);
       if (idle !== null) cancelIdleCallback(idle);
     };
-  }, [stage, preload]);
+  }, [stage, preload, tabs, selection]);
 
   const renderFn = useCallback(
-    (descriptor: TabsDescriptor, { index, isFocused, loaded }: TabsSlotRenderOptions) => {
+    (descriptor: TabsDescriptor, { isFocused, loaded }: TabsSlotRenderOptions) => {
+      const index = tabs.findIndex((tab) => tab.name === descriptor.route.name);
+      if (index < 0) return null;
       const { lazy = true, unmountOnBlur } = descriptor.options;
       if (unmountOnBlur && !isFocused) return null;
       if (lazy && !loaded && !isFocused && !preload) return null;
@@ -118,7 +166,7 @@ export function AnimatedTabSlot({ style, selection }: { style?: StyleProp<ViewSt
         </TabScene>
       );
     },
-    [preload, selection],
+    [preload, selection, tabs],
   );
 
   return <TabSlot style={style} detachInactiveScreens={false} renderFn={renderFn} />;
@@ -126,7 +174,11 @@ export function AnimatedTabSlot({ style, selection }: { style?: StyleProp<ViewSt
 
 function TabScene(props: { index: number; focused: boolean; selection: TabSelection; children: React.ReactNode }) {
   const { index, focused, children } = props;
-  const { selected, fade } = props.selection;
+  const { selected, fade, setMounted } = props.selection;
+  useLayoutEffect(() => {
+    setMounted(index, true);
+    return () => setMounted(index, false);
+  }, [index, setMounted]);
   // Layar di luar sudah tersembunyi (mis. masih tertutup intro): tetap tersembunyi.
   const outerHidden = useContext(ContentHiddenContext);
   const hidden = useDerivedValue(() => outerHidden.get() || selected.get() !== index);

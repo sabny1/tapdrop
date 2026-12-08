@@ -1,10 +1,11 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { PixelRatio, StyleSheet, View } from 'react-native';
-import { Canvas, Fill, Shader, Skia } from '@shopify/react-native-skia';
+import { Canvas, Fill, Shader, Skia, useCanvasRef } from '@shopify/react-native-skia';
 import { Easing, useAnimatedReaction, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { dropLayout } from './DropReveal';
 import { useEffectTime } from './EffectClock';
 import { PORTAL_SKSL, portalLayout, ringGlow } from './portalShader';
+import { useOnCanvasReady } from './useOnCanvasReady';
 
 const BG = '#08080A'; // = colors.bg
 /** Lama cincin berpindah dari posisi intro ke posisi app (ms). */
@@ -26,12 +27,17 @@ function portalUniforms(k: number, grow: number, t: number, w: number, h: number
  * cincin yang tadinya membingkai logo intro bergeser naik dan membesar jadi busur di atas layar.
  * `grow` (0..1, digerakkan intro): cincin intro tumbuh dari titik jatuhnya tetes, kecil lalu
  * membesar, sambil menyala. Tanpa `grow` cincinnya langsung utuh.
+ * `onReady`: dipanggil begitu latarnya benar-benar tampil di layar (lihat useOnCanvasReady).
  */
 export const PortalBackdrop = memo(function PortalBackdrop(props: {
   focus: 'intro' | 'app';
   grow?: SharedValue<number>;
+  onReady?: () => void;
 }) {
-  const { focus } = props;
+  const { focus, onReady } = props;
+  const ref = useCanvasRef();
+  // Kanvasnya baru dipasang setelah ukuran layar diketahui; sampai itu ditunggu juga.
+  useOnCanvasReady(ref, onReady);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // Selama cincin berpindah digambar 60x per detik supaya geraknya halus; selain itu 15x cukup:
   // goyangan busurnya cuma beberapa dp per detik.
@@ -78,7 +84,7 @@ export const PortalBackdrop = memo(function PortalBackdrop(props: {
       }}
     >
       {portalEffect && w > 0 ? (
-        <Canvas style={StyleSheet.absoluteFill} opaque>
+        <Canvas ref={ref} style={StyleSheet.absoluteFill} opaque>
           <Fill>
             <Shader source={portalEffect} uniforms={uniforms} />
           </Fill>

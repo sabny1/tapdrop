@@ -4,6 +4,7 @@ import {
   Animated,
   Easing,
   Image,
+  Linking,
   Modal,
   Pressable,
   StyleProp,
@@ -53,6 +54,12 @@ export const colors = {
 
 export const radius = { sm: 14, md: 20, lg: 28, pill: 999 };
 
+/** Warna angka perubahan harga: hijau naik, merah turun, abu-abu kalau praktis tidak berubah (< 0,005%). */
+export function trendColor(changePct: number | null): string {
+  if (changePct === null || Math.abs(changePct) < 0.005) return colors.muted;
+  return changePct > 0 ? colors.positive : colors.danger;
+}
+
 /* ---------- Latar: portal bercahaya (Skia), cadangannya gambar kaca gelap ---------- */
 
 // Dibuat oleh scripts/gen-bg.mjs; dipakai kalau shader portal tidak bisa di-compile.
@@ -61,9 +68,22 @@ const BG_IMAGE = require('../assets/bg-glass.png');
 /**
  * Latar seluruh layar. `focus` 'intro': cincin portal membingkai logo intro; 'app': busur di atas.
  * `grow`: lihat PortalBackdrop (cincin intro yang tumbuh dari titik jatuhnya tetes).
+ * `onReady`: dipanggil begitu latarnya benar-benar tampil di layar.
  */
-export function Backdrop({ focus = 'app', grow }: { focus?: 'intro' | 'app'; grow?: SharedValue<number> }) {
-  if (portalEffect) return <PortalBackdrop focus={focus} grow={grow} />;
+export function Backdrop({
+  focus = 'app',
+  grow,
+  onReady,
+}: {
+  focus?: 'intro' | 'app';
+  grow?: SharedValue<number>;
+  onReady?: () => void;
+}) {
+  // Latar cadangan (gambar biasa) tampil bersama layarnya, tidak perlu ditunggu.
+  useEffect(() => {
+    if (!portalEffect) onReady?.();
+  }, [onReady]);
+  if (portalEffect) return <PortalBackdrop focus={focus} grow={grow} onReady={onReady} />;
   // Image dari require() otomatis diberi width/height sesuai ukuran file (270x600 dp),
   // yang mengalahkan left/right/bottom absoluteFill. Jadi bungkus dengan View absoluteFill
   // dan regangkan gambarnya 100% terhadap View itu.
@@ -268,6 +288,29 @@ export function Sheet(props: { visible: boolean; onClose: () => void; children: 
         <Card style={s.sheet}>{props.children}</Card>
       </Animated.View>
     </Modal>
+  );
+}
+
+const COINGECKO_API_URL = 'https://www.coingecko.com/en/api/?utm_source=tapdrop&utm_medium=referral';
+
+/**
+ * Atribusi data CoinGecko (wajib, panduan atribusi CoinGecko): kurs mata uang lokal, harga, dan data
+ * likuiditas on-chain. Taruh tepat di atas atau di bawah data itu, satu kali per bagian layar.
+ * "Powered by CoinGecko API" berlaku untuk data harga maupun data on-chain dari CoinGecko API.
+ */
+export function CoinGeckoCredit({ style }: { style?: StyleProp<ViewStyle> }) {
+  return (
+    <Pressable
+      onPress={() => Linking.openURL(COINGECKO_API_URL).catch(() => {})}
+      accessibilityRole="link"
+      accessibilityLabel="Powered by CoinGecko API"
+      hitSlop={8}
+      style={[s.credit, style]}
+    >
+      <Text style={s.creditText}>
+        Powered by <Text style={s.creditBrand}>CoinGecko API</Text>
+      </Text>
+    </Pressable>
   );
 }
 
@@ -775,6 +818,9 @@ const s = StyleSheet.create({
   sheet: { backgroundColor: '#111115', padding: 20, gap: 14 },
   sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
   sectionLabel: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  credit: { alignSelf: 'center', paddingVertical: 2 },
+  creditText: { color: colors.faint, fontSize: 12 },
+  creditBrand: { color: colors.muted, fontWeight: '600' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   rowLabel: { color: colors.muted, fontSize: 14 },
   rowValue: { color: colors.muted, fontSize: 14, flexShrink: 1, textAlign: 'right' },

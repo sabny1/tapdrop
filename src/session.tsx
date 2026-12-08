@@ -1,9 +1,18 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Connection, PublicKey } from '@solana/web3.js';
-import { RPC_URL } from './config';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { Connection, VersionedTransaction } from '@solana/web3.js';
+import { skipToken, useQuery } from '@tanstack/react-query';
+import { MobileWalletProviderContext, useMobileWallet } from '@wallet-ui/react-native-web3js';
 import { friendlyError } from './errors';
 import { getWalletTokens, type WalletToken } from './payment';
-import { connectWallet, disconnectWallet, restoreWallet, type LoginMethod, type WalletSession } from './wallet';
+import {
+  connectWallet,
+  loadWalletInfo,
+  saveWalletInfo,
+  signAndSend,
+  type LoginMethod,
+  type WalletInfo,
+  type WalletSession,
+} from './wallet';
 
 /** restoring: sesi tersimpan sedang dibaca (tertutup intro); signedOut: layar login; signedIn: tab app. */
 export type SessionStatus = 'restoring' | 'signedOut' | 'signedIn';
@@ -12,8 +21,8 @@ type SessionValue = {
   status: SessionStatus;
   session: WalletSession | null;
   /**
-   * Saldo wallet yang login; null = belum dimuat. Setelah logout masih berisi saldo terakhir (tab app
-   * sedang memudar keluar); login berikutnya mengosongkannya.
+   * Saldo wallet yang login; null = belum dimuat. Setelah logout masih berisi saldo terakhir akun itu
+   * (tab app sedang memudar keluar); login berikutnya, juga dengan akun yang sama, mulai dari null.
    */
   tokens: WalletToken[] | null;
   /** Pesan kalau muat saldo terakhir gagal. */
@@ -23,76 +32,103 @@ type SessionValue = {
   /** Hubungkan wallet. Melempar error dari wallet (dibatalkan, tidak ada wallet, ...). */
   login: (method: LoginMethod) => Promise<void>;
   logout: () => Promise<void>;
+  /** Wallet menandatangani lalu mengirim transaksi (lihat wallet.ts). Mengembalikan signature. */
+  signAndSend: (tx: VersionedTransaction, minContextSlot: number) => Promise<string>;
 };
 
 const SessionContext = createContext<SessionValue | null>(null);
 
+/** Koneksi RPC bersama, milik MobileWalletProvider (lihat components/app-providers.tsx). */
+export function useConnection(): Connection {
+  return useContext(MobileWalletProviderContext).connection;
+}
+
 /**
- * Sesi login (wallet yang terhubung) dan saldonya, dipakai bersama oleh semua tab. Saat ganti
- * akun atau logout, hasil muat saldo yang datang terlambat untuk akun lama dibuang.
+ * Sesi login (wallet yang terhubung) dan saldonya, dipakai bersama oleh semua tab. Akun dan izin
+ * wallet dipegang MobileWalletProvider dari template Solana Mobile; di sini ditambah wallet mana yang
+ * dipakai (untuk Seeker Connect) dan saldo akun itu lewat React Query.
  */
 export function SessionProvider({ children }: { children: React.ReactNode }) {
-  const connection = useMemo(() => new Connection(RPC_URL, 'confirmed'), []);
-  const [status, setStatus] = useState<SessionStatus>('restoring');
-  const [session, setSession] = useState<WalletSession | null>(null);
-  const [tokens, setTokens] = useState<WalletToken[] | null>(null);
-  const [balanceError, setBalanceError] = useState<string | null>(null);
-  // Akun aktif, langsung diperbarui saat login/logout (state baru berlaku di render berikutnya).
-  const account = useRef<PublicKey | null>(null);
+  const { account, connection, disconnect, store, chain, identity } = useMobileWallet();
+  const wallet = useMemo(() => ({ store, chain, identity }), [store, chain, identity]);
+  const [restored, setRestored] = useState(false);
+  const [info, setInfo] = useState<WalletInfo | null>(null);
 
-  const refreshBalances = useCallback(async () => {
-    const pk = account.current;
-    if (!pk) return;
-    try {
-      const list = await getWalletTokens(connection, pk);
-      if (!account.current?.equals(pk)) return;
-      setTokens(list);
-      setBalanceError(null);
-    } catch (e) {
-      if (account.current?.equals(pk)) setBalanceError(friendlyError(e));
-    }
-  }, [connection]);
-
-  const enter = useCallback(
-    (next: WalletSession) => {
-      if (!account.current?.equals(next.publicKey)) {
-        setTokens(null);
-        setBalanceError(null);
-      }
-      account.current = next.publicKey;
-      setSession(next);
-      setStatus('signedIn');
-      refreshBalances();
-    },
-    [refreshBalances],
-  );
-
+  // Izin wallet dan info wallet tersimpan dibaca sekali saat app dibuka (masih tertutup intro).
+  // MobileWalletProvider juga membaca izinnya sendiri; dibaca lagi di sini supaya tahu kapan selesai.
   useEffect(() => {
     let alive = true;
-    restoreWallet().then((saved) => {
+    Promise.all([store.fetch().catch(() => null), loadWalletInfo()]).then(([, saved]) => {
       if (!alive) return;
-      if (saved) enter(saved);
-      else setStatus('signedOut');
+      setInfo(saved);
+      setRestored(true);
     });
     return () => {
       alive = false;
     };
-  }, [enter]);
+  }, [store]);
 
-  const login = useCallback(async (method: LoginMethod) => enter(await connectWallet(method)), [enter]);
+  const publicKey = account?.address ?? null;
+  const address = publicKey?.toBase58() ?? null;
+  // Akun yang terakhir login; tetap diingat setelah logout (untuk saldo selama tab app memudar).
+  const [lastAddress, setLastAddress] = useState<string | null>(null);
+  if (address && address !== lastAddress) setLastAddress(address);
+  // Nomor login, bagian dari key: setiap login punya entri cache sendiri, jadi tidak mewarisi saldo
+  // (atau permintaan yang masih berjalan) dari login sebelumnya, juga dengan akun yang sama.
+  const [loginNo, setLoginNo] = useState(0);
+  const balances = useQuery({
+    queryKey: ['wallet-tokens', connection.rpcEndpoint, address, loginNo],
+    queryFn: publicKey ? () => getWalletTokens(connection, publicKey) : skipToken,
+    // Saldo akun yang logout langsung dibuang dari cache.
+    gcTime: 0,
+    // Setelah logout tab app masih terlihat sebentar sambil memudar: saldo login itu tetap tampil,
+    // tapi tidak pernah saldo akun lain atau login sebelumnya.
+    placeholderData: (previous, previousQuery) =>
+      !publicKey && previousQuery?.queryKey[2] === lastAddress && previousQuery?.queryKey[3] === loginNo
+        ? previous
+        : undefined,
+  });
+  const { refetch } = balances;
+  const refreshBalances = useCallback(async () => {
+    if (publicKey) await refetch();
+  }, [publicKey, refetch]);
+
+  const login = useCallback(
+    async (method: LoginMethod) => {
+      const { authorization, info: next } = await connectWallet(wallet, method);
+      // Info wallet dulu, baru akunnya: begitu akun muncul (tab app dibuka), info-nya sudah benar.
+      setInfo(next);
+      saveWalletInfo(next);
+      setLoginNo((n) => n + 1);
+      await store.persist(authorization);
+    },
+    [wallet, store],
+  );
 
   const logout = useCallback(async () => {
-    // Saldo dan pesan error-nya dibiarkan: tab app masih terlihat sebentar sambil memudar. Login
-    // berikutnya (akun apa pun) mengosongkan keduanya, karena `account` sudah null.
-    account.current = null;
-    await disconnectWallet();
-    setSession(null);
-    setStatus('signedOut');
-  }, []);
+    // Izin di aplikasi wallet tidak diubah; Tapdrop hanya melupakan wallet ini.
+    await disconnect();
+    saveWalletInfo(null);
+    setInfo(null);
+  }, [disconnect]);
+
+  const send = useCallback(
+    (tx: VersionedTransaction, minContextSlot: number) => signAndSend(wallet, info, tx, minContextSlot),
+    [wallet, info],
+  );
+
+  const session = useMemo<WalletSession | null>(
+    () =>
+      publicKey ? { publicKey, method: info?.method ?? 'other', walletName: info?.walletName ?? null } : null,
+    [publicKey, info],
+  );
+  const status: SessionStatus = !restored ? 'restoring' : session ? 'signedIn' : 'signedOut';
+  const tokens = balances.data ?? null;
+  const balanceError = balances.error ? friendlyError(balances.error) : null;
 
   const value = useMemo(
-    () => ({ status, session, tokens, balanceError, refreshBalances, login, logout }),
-    [status, session, tokens, balanceError, refreshBalances, login, logout],
+    () => ({ status, session, tokens, balanceError, refreshBalances, login, logout, signAndSend: send }),
+    [status, session, tokens, balanceError, refreshBalances, login, logout, send],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

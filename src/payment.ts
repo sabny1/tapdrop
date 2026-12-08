@@ -1,11 +1,16 @@
 import {
   AddressLookupTableAccount,
+  BlockheightBasedTransactionConfirmationStrategy,
+  ComputeBudgetProgram,
   Connection,
   LAMPORTS_PER_SOL,
+  PACKET_DATA_SIZE,
   PublicKey,
+  TransactionExpiredBlockheightExceededError,
   TransactionInstruction,
   TransactionMessage,
   VersionedTransaction,
+  type TransactionError,
 } from '@solana/web3.js';
 import {
   TOKEN_PROGRAM_ID,
@@ -15,6 +20,7 @@ import {
 } from '@solana/spl-token';
 import {
   CLUSTER,
+  FEE_WALLET,
   KNOWN_SYMBOLS,
   MAX_PRICE_IMPACT,
   SWAP_ENABLED,
@@ -24,6 +30,7 @@ import {
   symbolFor,
 } from './config';
 import { checkTokenLiquidity } from './coingecko';
+import { invoiceFee } from './fee';
 import { JupiterQuote, getSwapInstructions, quoteExactOut } from './jupiter';
 import { TransferRequest, toBaseUnits } from './solanaPay';
 
@@ -74,7 +81,10 @@ export async function getWalletTokens(
 export type PaymentPlan = {
   request: TransferRequest;
   amount: string; // USDC, desimal
+  /** Harga penuh yang dibayar pembeli (satuan terkecil USDC). */
   usdcUnits: bigint;
+  /** Fee Tapdrop yang diambil dari harga itu, ditanggung merchant (lihat fee.ts); 0n = merchant menerima penuh. */
+  feeUnits: bigint;
   payWith: WalletToken;
   /** Perkiraan maksimal token yang terpakai (sudah termasuk slippage). */
   maxInputUi: number;
@@ -117,12 +127,13 @@ export function assertPayableRequest(request: TransferRequest): void {
 }
 
 /**
- * Validasi request + cek likuiditas token sebelum pembeli diminta tanda tangan.
- * Melempar Error dengan pesan yang bisa langsung ditampilkan ke pembeli.
+ * Validasi request + cek likuiditas token sebelum pembeli diminta tanda tangan, dan hitung fee Tapdrop untuk
+ * pembayar ini. Melempar Error dengan pesan yang bisa langsung ditampilkan ke pembeli.
  */
 export async function preparePayment(
   request: TransferRequest,
   payWith: WalletToken,
+  payer: PublicKey,
   amountOverride?: string,
 ): Promise<PaymentPlan> {
   // Sudah dicek saat link dibaca; diulang di sini supaya tagihan selain USDC tidak pernah dibayar.
@@ -131,11 +142,13 @@ export async function preparePayment(
   if (!amount) throw new Error('Enter an amount first.');
   const usdcUnits = toBaseUnits(amount, USDC_DECIMALS);
   if (usdcUnits <= 0n) throw new Error('The amount must be greater than 0.');
+  // Pembeli tetap membayar harga penuh: cek saldo dan quote swap di bawah memakai usdcUnits, bukan bagian merchant.
+  const feeUnits = invoiceFee(request, usdcUnits, payer);
 
   // Bayar langsung pakai USDC: tidak perlu swap.
   if (payWith.mint === USDC_MINT.toBase58()) {
     if (payWith.uiAmount < Number(amount)) throw new Error('Not enough USDC.');
-    return { request, amount, usdcUnits, payWith, maxInputUi: Number(amount) };
+    return { request, amount, usdcUnits, feeUnits, payWith, maxInputUi: Number(amount) };
   }
 
   if (!SWAP_ENABLED) {
@@ -160,15 +173,64 @@ export async function preparePayment(
     throw new Error(`Not enough ${payWith.symbol} (need ~${maxInputUi.toFixed(6)}).`);
   }
 
-  return { request, amount, usdcUnits, payWith, maxInputUi, quote, priceImpact };
+  return { request, amount, usdcUnits, feeUnits, payWith, maxInputUi, quote, priceImpact };
+}
+
+/**
+ * Instruksi kita setelah swap (buat akun USDC merchant dan wallet fee kalau belum ada, plus dua transfer) makan
+ * sampai ~65k CU, padahal batas CU dari Jupiter (dynamicComputeUnitLimit) cuma dihitung buat swap-nya. Tanpa
+ * tambahan ini, pembayaran yang membuat akun baru bisa gagal di jaringan karena kehabisan CU.
+ */
+const EXTRA_COMPUTE_UNITS = 80_000;
+/** Batas CU satu transaksi Solana. */
+const MAX_COMPUTE_UNITS = 1_400_000;
+/** SetComputeUnitLimit di program Compute Budget: byte pertama 2, lalu jumlah CU (u32 little-endian). */
+const SET_COMPUTE_UNIT_LIMIT = 2;
+
+function withComputeMargin(instructions: TransactionInstruction[]): TransactionInstruction[] {
+  return instructions.map((ix) => {
+    if (
+      !ix.programId.equals(ComputeBudgetProgram.programId) ||
+      ix.data.length < 5 ||
+      ix.data[0] !== SET_COMPUTE_UNIT_LIMIT
+    ) {
+      return ix;
+    }
+    const units = Math.min(ix.data.readUInt32LE(1) + EXTRA_COMPUTE_UNITS, MAX_COMPUTE_UNITS);
+    return ComputeBudgetProgram.setComputeUnitLimit({ units });
+  });
+}
+
+/** Batas akun yang boleh dikunci satu transaksi. */
+const MAX_TX_ACCOUNTS = 64;
+const ROUTE_TOO_LARGE = 'This token’s swap route is too large for one transaction. Try USDC or another token.';
+
+/**
+ * Transaksi yang lewat 1232 byte atau mengunci terlalu banyak akun pasti ditolak jaringan. Ditolak di sini, sebelum
+ * wallet dibuka, dengan pesan yang jelas, bukan error serialisasi mentah dari wallet.
+ */
+function assertFitsInOneTransaction(transaction: VersionedTransaction): void {
+  let bytes: number;
+  try {
+    bytes = transaction.serialize().length;
+  } catch {
+    bytes = Infinity; // Pesan v0 yang lewat 1232 byte melempar RangeError waktu diserialisasi.
+  }
+  const { staticAccountKeys, addressTableLookups } = transaction.message;
+  const accounts =
+    staticAccountKeys.length +
+    addressTableLookups.reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0);
+  if (bytes > PACKET_DATA_SIZE || accounts > MAX_TX_ACCOUNTS) throw new Error(ROUTE_TOO_LARGE);
 }
 
 /**
  * Satu transaksi atomik:
  *   [compute budget] -> [setup Jupiter] -> [swap token -> USDC milik pembeli]
  *   -> [buat akun USDC merchant kalau belum ada] -> [transfer USDC ke merchant + reference]
+ *   -> [tagihan Tapdrop: buat akun USDC wallet fee kalau belum ada -> transfer fee 1%]
  *   -> [cleanup Jupiter]
- * Kalau satu langkah gagal, semuanya batal, jadi pembeli tidak pernah "swap tapi belum bayar".
+ * Kalau satu langkah gagal, semuanya batal, jadi pembeli tidak pernah "swap tapi belum bayar", dan merchant
+ * tidak pernah menerima 99% tanpa fee-nya ikut terbayar (layar Receive menolak yang begitu).
  */
 export async function buildPaymentTransaction(
   connection: Connection,
@@ -176,6 +238,8 @@ export async function buildPaymentTransaction(
   payer: PublicKey,
 ) {
   const { request, usdcUnits } = plan;
+  // Fee Tapdrop dipotong dari bagian merchant; pembeli tetap membayar usdcUnits (lihat fee.ts).
+  const feeUnits = FEE_WALLET ? plan.feeUnits : 0n;
   const merchantUsdc = getAssociatedTokenAddressSync(USDC_MINT, request.recipient, true);
   const payerUsdc = getAssociatedTokenAddressSync(USDC_MINT, payer);
 
@@ -184,7 +248,7 @@ export async function buildPaymentTransaction(
     USDC_MINT,
     merchantUsdc,
     payer,
-    usdcUnits,
+    usdcUnits - feeUnits,
     USDC_DECIMALS,
   );
   // Reference Solana Pay: akun read-only tambahan supaya merchant bisa menemukan transaksi ini.
@@ -197,6 +261,15 @@ export async function buildPaymentTransaction(
     request.recipient,
     USDC_MINT,
   );
+  const feeTransfer: TransactionInstruction[] = [];
+  if (FEE_WALLET && feeUnits > 0n) {
+    const feeUsdc = getAssociatedTokenAddressSync(USDC_MINT, FEE_WALLET, true);
+    feeTransfer.push(
+      // Akun USDC wallet fee dibuat sekali kalau belum ada (sewanya dibayar pembeli yang pertama).
+      createAssociatedTokenAccountIdempotentInstruction(payer, feeUsdc, FEE_WALLET, USDC_MINT),
+      createTransferCheckedInstruction(payerUsdc, USDC_MINT, feeUsdc, payer, feeUnits, USDC_DECIMALS),
+    );
+  }
 
   let instructions: TransactionInstruction[];
   let lookupTables: AddressLookupTableAccount[] = [];
@@ -204,11 +277,12 @@ export async function buildPaymentTransaction(
   if (plan.quote) {
     const swap = await getSwapInstructions(plan.quote, payer);
     instructions = [
-      ...swap.computeBudget,
+      ...withComputeMargin(swap.computeBudget),
       ...swap.setup,
       swap.swap,
       createMerchantAta,
       transfer,
+      ...feeTransfer,
       ...swap.cleanup,
     ];
     const tables = await Promise.all(
@@ -218,7 +292,7 @@ export async function buildPaymentTransaction(
       .map((t) => t.value)
       .filter((t): t is AddressLookupTableAccount => t !== null);
   } else {
-    instructions = [createMerchantAta, transfer];
+    instructions = [createMerchantAta, transfer, ...feeTransfer];
   }
 
   // Slot saat blockhash diambil ikut dikembalikan: wallet butuh ini sebagai minContextSlot.
@@ -231,13 +305,84 @@ export async function buildPaymentTransaction(
     recentBlockhash: blockhash,
     instructions,
   }).compileToV0Message(lookupTables);
+  const transaction = new VersionedTransaction(message);
+  assertFitsInOneTransaction(transaction);
 
   return {
-    transaction: new VersionedTransaction(message),
+    transaction,
     blockhash,
     lastValidBlockHeight,
     minContextSlot,
   };
+}
+
+/** Transaksi masuk ke jaringan tapi gagal (mis. swap kena batas slippage): USDC-nya tidak terkirim. */
+const FAILED_ON_CHAIN =
+  'The payment failed on the network, so no USDC was sent (only the network fee was charged). Try again.';
+
+/** Jeda sebelum menunggu lagi kegagalan yang belum terkonfirmasi (kira-kira satu slot). */
+const RECHECK_MS = 400;
+/** Berapa kali status dibaca ulang setelah blockhash kedaluwarsa, sebelum transaksinya dianggap tidak masuk. */
+const EXPIRY_RECHECKS = 5;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Hasil transaksi yang sudah pasti: err-nya (null = berhasil) kalau sudah 'confirmed'/'finalized';
+ * undefined kalau belum pasti (masih 'processed', hilang, atau status gagal dibaca).
+ */
+async function settledError(connection: Connection, signature: string): Promise<TransactionError | null | undefined> {
+  try {
+    const { value } = await connection.getSignatureStatus(signature, { searchTransactionHistory: true });
+    if (value?.confirmationStatus === 'confirmed' || value?.confirmationStatus === 'finalized') return value.err;
+  } catch {
+    // Jaringan putus sebentar: hasilnya ditunggu lagi, bukan dianggap gagal.
+  }
+  return undefined;
+}
+
+/**
+ * Tunggu sampai transaksi pembayaran terkonfirmasi, dan pastikan transaksinya berhasil. Kalau kabarnya
+ * datang lewat websocket (sudah 'confirmed'), confirmTransaction (web3.js 1.x) selesai normal dengan
+ * value.err terisi untuk transaksi yang gagal. Cek status pertamanya justru melempar objek TransactionError
+ * mentah (bukan Error) begitu melihat kegagalan, juga yang baru 'processed': blok itu masih bisa batal, lalu
+ * transaksinya masuk blok lain dan berhasil (mis. swap yang tadinya kena batas slippage). Kegagalan seperti
+ * itu baru dipercaya setelah terkonfirmasi; sebelum itu ditunggu lagi sampai blockhash-nya kedaluwarsa.
+ * Pembeli tidak boleh membaca "no USDC was sent" lalu membayar dua kali.
+ *
+ * Kedaluwarsa diputuskan web3.js dari tinggi blok saja, tanpa membaca status transaksinya lagi. Kalau kabar
+ * websocket tidak pernah datang (koneksi putus lalu tersambung lagi tidak mengirim ulang konfirmasi yang sudah
+ * lewat), pembayaran yang sudah masuk ikut tampil "expired". Jadi statusnya dibaca ulang dulu; baru kalau
+ * tetap tidak terkonfirmasi, error kedaluwarsa diteruskan (supaya pembeli tidak "Try paying again" dua kali).
+ */
+export async function confirmPayment(
+  connection: Connection,
+  strategy: BlockheightBasedTransactionConfirmationStrategy,
+): Promise<void> {
+  for (;;) {
+    let failed: TransactionError | null | undefined;
+    try {
+      failed = (await connection.confirmTransaction(strategy)).value.err;
+    } catch (e) {
+      if (e instanceof TransactionExpiredBlockheightExceededError) {
+        for (let i = 0; failed === undefined && i < EXPIRY_RECHECKS; i++) {
+          if (i > 0) await wait(RECHECK_MS);
+          failed = await settledError(connection, strategy.signature);
+        }
+        // Tetap Error kedaluwarsa yang asli, untuk friendlyError.
+        if (failed === undefined) throw e;
+      } else if (e instanceof Error) {
+        throw e;
+      } else {
+        failed = await settledError(connection, strategy.signature);
+        if (failed === undefined) {
+          await wait(RECHECK_MS);
+          continue;
+        }
+      }
+    }
+    if (failed) throw new Error(FAILED_ON_CHAIN);
+    return;
+  }
 }
 
 export function describePlan(plan: PaymentPlan): string {

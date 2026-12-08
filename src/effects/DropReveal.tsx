@@ -1,7 +1,8 @@
 import React, { memo, useMemo } from 'react';
-import { Canvas, PaintStyle, Picture, Skia, type SkCanvas } from '@shopify/react-native-skia';
+import { Canvas, PaintStyle, Picture, Skia, StrokeJoin, useCanvasRef, type SkCanvas } from '@shopify/react-native-skia';
 import { useDerivedValue, type SharedValue } from 'react-native-reanimated';
 import { introLogoY } from './portalShader';
+import { useOnCanvasReady } from './useOnCanvasReady';
 
 /*
  * Intro Tapdrop: tetes air jatuh dari atas layar ke tengah, menggepeng saat mendarat, lalu dua riak
@@ -32,9 +33,12 @@ const LOGO_SCALE = 0.34;
 const MARK = '#F5F5F7';
 const FILL = PaintStyle.Fill;
 const STROKE = PaintStyle.Stroke;
+// Ujung garis riak dibulatkan seperti logo dari gen-brand.mjs. Sambungan bawaan Skia (miter) membuat
+// ujungnya runcing dan sekitar 3 satuan lebih tinggi, jadi beda dari ikon app dan posisinya bergeser.
+const ROUND_JOIN = StrokeJoin.Round;
 
 /** Tetes mulai jatuh (detik). */
-const FALL_AT = 0.05;
+export const FALL_AT = 0.05;
 /** Tetes mendarat (detik). */
 export const IMPACT_AT = 0.8;
 /** Kecepatan awal jatuh relatif kecepatan rata-ratanya; sisanya percepatan, seperti gravitasi. */
@@ -141,6 +145,7 @@ function drawDrop(canvas: SkCanvas, t: number, layout: DropLayout) {
 
   // Riak, di belakang tetes: mengembang dari tepi tetes sampai jadi garis logo.
   paint.setStyle(STROKE);
+  paint.setStrokeJoin(ROUND_JOIN);
   for (const ripple of RIPPLES) {
     const s = done ? 1 : clamp01((since - ripple.delay) / ripple.duration);
     if (s <= 0) continue;
@@ -176,9 +181,17 @@ function drawDrop(canvas: SkCanvas, t: number, layout: DropLayout) {
  * @param width lebar layar (dp)
  * @param height tinggi layar (dp)
  * @param time detik sejak intro mulai (UI thread); layar login memberi DROP_END (logo utuh)
+ * @param onReady dipanggil begitu kanvasnya benar-benar tampil di layar (lihat useOnCanvasReady)
  */
-export const DropReveal = memo(function DropReveal(props: { width: number; height: number; time: SharedValue<number> }) {
-  const { width, height, time } = props;
+export const DropReveal = memo(function DropReveal(props: {
+  width: number;
+  height: number;
+  time: SharedValue<number>;
+  onReady?: () => void;
+}) {
+  const { width, height, time, onReady } = props;
+  const ref = useCanvasRef();
+  useOnCanvasReady(ref, onReady);
   const layout = useMemo(() => dropLayout(width, height), [width, height]);
   // Di luar FALL_AT..DROP_END gambarnya tidak berubah. Nilai yang dijepit di sana tidak berubah lagi,
   // jadi gambar tidak dibuat ulang dan kanvasnya tidak digambar ulang.
@@ -191,7 +204,7 @@ export const DropReveal = memo(function DropReveal(props: { width: number; heigh
   });
 
   return (
-    <Canvas pointerEvents="none" style={{ width, height: layout.height }}>
+    <Canvas ref={ref} pointerEvents="none" style={{ width, height: layout.height }}>
       <Picture picture={picture} />
     </Canvas>
   );

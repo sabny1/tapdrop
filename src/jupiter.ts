@@ -1,12 +1,9 @@
 import { PublicKey, TransactionInstruction } from '@solana/web3.js';
 import { Buffer } from 'buffer';
-import { JUPITER_API_KEY, JUPITER_BASE_URL, SLIPPAGE_BPS } from './config';
+import { API_HEADERS, JUPITER_BASE_URL, JUPITER_MAX_ACCOUNTS, SLIPPAGE_BPS } from './config';
+import { httpError } from './errors';
 
-function headers(): Record<string, string> {
-  const h: Record<string, string> = { 'content-type': 'application/json' };
-  if (JUPITER_API_KEY) h['x-api-key'] = JUPITER_API_KEY;
-  return h;
-}
+// Lewat proxy Tapdrop kalau diatur (config.ts): key Jupiter ditambahkan di server, bukan di app.
 
 export type JupiterQuote = {
   inputMint: string;
@@ -30,11 +27,17 @@ export async function quoteExactOut(
 ): Promise<JupiterQuote> {
   const qs =
     `inputMint=${inputMint}&outputMint=${outputMint}&amount=${outAmount.toString()}` +
-    `&swapMode=ExactOut&slippageBps=${SLIPPAGE_BPS}`;
-  const res = await fetch(`${JUPITER_BASE_URL}/quote?${qs}`, { headers: headers() });
+    `&swapMode=ExactOut&slippageBps=${SLIPPAGE_BPS}&maxAccounts=${JUPITER_MAX_ACCOUNTS}`;
+  const res = await fetch(`${JUPITER_BASE_URL}/quote?${qs}`, { headers: API_HEADERS });
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Jupiter can’t swap this token yet (${res.status}): ${text.slice(0, 120)}`);
+    // 400 = Jupiter menolak token/jumlah ini (mis. "Could not find any route"). Status lain (proxy,
+    // batas permintaan, server) diubah friendlyError jadi pesan umum; isi jawabannya tidak ditampilkan.
+    const body = await res.json().catch(() => null);
+    const reason = typeof body?.error === 'string' ? body.error.slice(0, 120) : '';
+    throw httpError(
+      res.status === 400 && reason ? `Jupiter can’t swap this token: ${reason}` : `Swap quote failed (${res.status})`,
+      res.status,
+    );
   }
   return res.json();
 }
@@ -74,7 +77,7 @@ function toIx(raw: RawIx): TransactionInstruction {
 export async function getSwapInstructions(quote: JupiterQuote, user: PublicKey) {
   const res = await fetch(`${JUPITER_BASE_URL}/swap-instructions`, {
     method: 'POST',
-    headers: headers(),
+    headers: { ...API_HEADERS, 'content-type': 'application/json' },
     body: JSON.stringify({
       quoteResponse: quote,
       userPublicKey: user.toBase58(),
@@ -82,8 +85,11 @@ export async function getSwapInstructions(quote: JupiterQuote, user: PublicKey) 
       dynamicComputeUnitLimit: true,
     }),
   });
-  const json = (await res.json()) as SwapInstructionsResponse;
-  if (!res.ok || json.error) throw new Error(`Jupiter swap failed: ${json.error ?? res.status}`);
+  // Jawaban gagal belum tentu JSON (mis. halaman error Cloudflare), jadi json() tidak boleh melempar.
+  const json = (await res.json().catch(() => ({}))) as SwapInstructionsResponse;
+  if (!res.ok || json.error || !json.swapInstruction) {
+    throw httpError(`Jupiter swap failed: ${json.error ?? res.status}`, res.status);
+  }
 
   return {
     computeBudget: (json.computeBudgetInstructions ?? []).map(toIx),

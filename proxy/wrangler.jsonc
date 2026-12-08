@@ -1,0 +1,25 @@
+// Proxy API Tapdrop: API key CoinGecko & Jupiter disimpan di Cloudflare, bukan di APK.
+// Jalankan dari folder ini (proxy/):
+//   npx wrangler login
+//   npx wrangler deploy                         -> URL-nya masuk ke EXPO_PUBLIC_API_PROXY_URL di .env (dev)
+//                                                  dan di eas.json (build EAS, yang tidak membaca .env)
+//   npx wrangler secret put COINGECKO_API_KEY   -> diminta mengetik key-nya
+//   npx wrangler secret put JUPITER_API_KEY     -> opsional, key gratis dari portal Jupiter
+{
+  "name": "tapdrop-proxy",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    // "demo" untuk key CoinGecko gratis, "pro" untuk key Pro/Analyst. Kalau salah, proxy pindah server
+    // sendiri; yang terbuang cuma panggilan pertama di tiap isolate (dan yang berjalan bersamaan).
+    "COINGECKO_PLAN": "demo",
+    // Opsional: jatah panggilan per menit ke tiap layanan (default 30). Satu klien (satu IP, atau satu
+    // /64 untuk IPv6; semua HP di satu Wi-Fi/NAT terhitung satu klien) paling banyak 1/3-nya, minimal 2:
+    // dengan default, sekitar 5 pembayaran swap per menit. Halaman Assets memakai 2–3 panggilan CoinGecko
+    // per muat ulang dan 1 per grafik koin (jawaban sama dari cache proxy tidak dihitung). Naikkan untuk tempat ramai atau key Pro,
+    // selama paket API-nya cukup; batas 60 request per klien per menit ikut naik. Hapus "//" di depan
+    // baris yang dipakai.
+    // "COINGECKO_CALLS_PER_MIN": "30",
+    // "JUPITER_CALLS_PER_MIN": "30"
+  }
+}

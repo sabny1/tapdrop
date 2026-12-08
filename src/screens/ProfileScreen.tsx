@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { router } from 'expo-router';
 import { CLUSTER, LOCAL_CURRENCY, USDC_MINT, WSOL_MINT } from '../config';
-import { usdcToLocal } from '../coingecko';
+import { NETWORK_NOTE } from '../networkText';
+import { useLocalRate } from '../coingecko';
 import { confirm } from '../haptics';
 import { usePullToRefresh } from '../pullToRefresh';
 import { useSession } from '../session';
@@ -10,6 +12,7 @@ import {
   Avatar,
   Button,
   Card,
+  CoinGeckoCredit,
   ErrorBanner,
   ListRow,
   Pill,
@@ -39,14 +42,13 @@ export function ProfileScreen() {
   // memudar, jadi isinya tetap digambar dari sesi saat tab ini dibuka.
   const [openedWith] = useState(liveSession);
   const session = liveSession ?? openedWith;
-  const [localRate, setLocalRate] = useState<number | null>(null);
+  const { localRate, refreshRate } = useLocalRate();
   const [copied, setCopied] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    usdcToLocal().then(setLocalRate).catch(() => setLocalRate(null));
     return () => {
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
     };
@@ -54,8 +56,8 @@ export function ProfileScreen() {
 
   // Tarik ke bawah: muat ulang saldo dan kurs.
   const refresh = useCallback(async () => {
-    await Promise.all([usdcToLocal().then(setLocalRate).catch(() => {}), refreshBalances()]);
-  }, [refreshBalances]);
+    await Promise.all([refreshRate(), refreshBalances()]);
+  }, [refreshRate, refreshBalances]);
   usePullToRefresh(refresh);
 
   if (!session) return null;
@@ -146,7 +148,17 @@ export function ProfileScreen() {
             <Text style={s.tokenAmount}>{fmt(t.uiAmount, 4)}</Text>
           </View>
         ))}
+        {/* Halaman Assets membaca wallet ini di mainnet (harga pasar), apa pun jaringan pembayarannya. */}
+        <ListRow
+          icon="coins"
+          title="All assets"
+          subtitle={CLUSTER === 'mainnet' ? 'Live prices and charts' : 'Mainnet coins, live prices and charts'}
+          chevron
+          onPress={() => router.push('/assets')}
+        />
       </Card>
+      {/* Kurs lokal di baris USDC berasal dari CoinGecko. */}
+      {localRate ? <CoinGeckoCredit /> : null}
       <ErrorBanner message={balanceError} />
 
       <SectionLabel>Account</SectionLabel>
@@ -156,7 +168,7 @@ export function ProfileScreen() {
           title={walletName}
           subtitle={session.method === 'seeker' ? 'Signed in with Seeker' : 'Signed in with Mobile Wallet Adapter'}
         />
-        <ListRow icon="net" title="Network" subtitle="Test money, not real funds" value={CLUSTER} />
+        <ListRow icon="net" title="Network" subtitle={NETWORK_NOTE} value={CLUSTER} />
       </Card>
 
       <View style={{ flex: 1, minHeight: 8 }} />

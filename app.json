@@ -22,12 +22,22 @@
       "permissions": [
         "android.permission.NFC"
       ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "package": "com.anonymous.tappay"
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      [
+        "expo-dev-client",
+        {
+          "showMenuAtLaunch": false,
+          "skipOnboarding": true
+        }
+      ],
       "react-native-nfc-manager",
       [
         "expo-splash-screen",
@@ -39,8 +49,32 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#C4A7FF",
+          "enableRemoteNotifications": false
+        }
+      ],
       "./plugins/withCmakeObjectPathMax",
+      [
+        "./plugins/withAndroidAbis",
+        {
+          "abis": ["arm64-v8a"]
+        }
+      ],
       "expo-router"
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "4396fd0b-6b83-4a75-8a84-ff52214af1ac"
+      }
+    }
   }
 }

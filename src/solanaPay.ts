@@ -73,10 +73,12 @@ export function parseTransferRequest(url: string): TransferRequest {
         req.references.push(parseKey(value, 'A reference in the link is invalid.'));
         break;
       case 'label':
-        req.label = value;
+        // "label=" kosong (atau cuma spasi) sama dengan tanpa label: layar dan notifikasi memakai alamatnya.
+        if (value.trim()) req.label = value;
         break;
       case 'message':
-        req.message = value;
+        // "message=" kosong (atau cuma spasi) sama dengan tanpa note: layar bayar tidak menampilkan kotak ✎ kosong.
+        if (value.trim()) req.message = value;
         break;
       case 'memo':
         req.memo = value;
@@ -115,4 +117,13 @@ export function toBaseUnits(amount: string, decimals: number): bigint {
   const [whole, frac = ''] = amount.split('.');
   if (frac.length > decimals) throw new Error(`At most ${decimals} decimal places.`);
   return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0');
+}
+
+/** Kebalikan toBaseUnits: 2475000n dengan 6 desimal -> "2.475" (tanpa nol di ujung, tanpa floating point). */
+export function fromBaseUnits(units: bigint, decimals: number): string {
+  if (decimals === 0) return units.toString();
+  const digits = units.toString().padStart(decimals + 1, '0');
+  const whole = digits.slice(0, -decimals);
+  const fraction = digits.slice(-decimals).replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole;
 }

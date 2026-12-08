@@ -1,0 +1,34 @@
+{
+  "cli": {
+    "version": ">= 16.9.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_CLUSTER": "mainnet",
+        "EXPO_PUBLIC_API_PROXY_URL": "https://tapdrop-proxy.tapdrop.workers.dev",
+        "EXPO_PUBLIC_FEE_WALLET": "ExDgxvaAMG4rtt86pjRcufiTW31SVpwSyaQ2QGcui83T"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_CLUSTER": "mainnet",
+        "EXPO_PUBLIC_API_PROXY_URL": "https://tapdrop-proxy.tapdrop.workers.dev",
+        "EXPO_PUBLIC_FEE_WALLET": "ExDgxvaAMG4rtt86pjRcufiTW31SVpwSyaQ2QGcui83T"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

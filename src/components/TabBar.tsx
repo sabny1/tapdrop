@@ -46,7 +46,7 @@ export function TabIndicator({ position, itemWidth }: { position: SharedValue<nu
   return <Animated.View pointerEvents="none" style={[s.indicator, { width: itemWidth }, style]} />;
 }
 
-export type TabIconName = 'pay' | 'receive' | 'profile';
+export type TabIconName = 'pay' | 'receive' | 'history' | 'profile';
 
 /** Ikon tab dari View biasa, serasi dengan ikon lain di app (garis 2 dp). */
 export function TabIcon({ name, color }: { name: TabIconName; color: string }) {
@@ -64,6 +64,16 @@ export function TabIcon({ name, color }: { name: TabIconName; color: string }) {
           <View style={[s.receiveShaft, { backgroundColor: color }]} />
           <View style={[s.receiveHead, { borderColor: color }]} />
           <View style={[s.receiveTray, { borderColor: color }]} />
+        </View>
+      );
+    case 'history':
+      return (
+        <View style={s.icon}>
+          {/* Jam: jarum menit ke angka 12, jarum jam ke angka 3. */}
+          <View style={[s.clockFace, { borderColor: color }]}>
+            <View style={[s.clockMinute, { backgroundColor: color }]} />
+            <View style={[s.clockHour, { backgroundColor: color }]} />
+          </View>
         </View>
       );
     case 'profile':
@@ -160,6 +170,10 @@ const s = StyleSheet.create({
     borderBottomLeftRadius: 4,
     borderBottomRightRadius: 4,
   },
+  // Jarum diposisikan di dalam bingkai (16 × 16 dp di dalam garis tepi), pusatnya di (8, 8).
+  clockFace: { width: 20, height: 20, borderRadius: 10, borderWidth: STROKE },
+  clockMinute: { position: 'absolute', left: 7, top: 3, width: STROKE, height: 6, borderRadius: 1 },
+  clockHour: { position: 'absolute', left: 7, top: 7, width: 5, height: STROKE, borderRadius: 1 },
   profileHead: { width: 10, height: 10, borderRadius: 5, borderWidth: STROKE, marginBottom: 2 },
   profileBody: {
     width: 18,

@@ -1,23 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Linking, Pressable, ScrollView, Text, TextInput, Vibration, View } from 'react-native';
-import { Connection } from '@solana/web3.js';
 import { router, useFocusEffect, useNavigation } from 'expo-router';
 import { TabFooter, useScrollTopOn } from '../components/TabScreen';
-import { CLUSTER, LOCAL_CURRENCY, RPC_URL, USDC_MINT } from '../config';
-import { usdcToLocal } from '../coingecko';
+import { CLUSTER, LOCAL_CURRENCY, SWAP_ENABLED, USDC_MINT } from '../config';
+import { EMPTY_WALLET } from '../networkText';
+import { useLocalRate } from '../coingecko';
 import { friendlyError } from '../errors';
-import { cancelNfc, isNfcCancelled, readUriFromTag } from '../nfc';
-import { PaymentPlan, WalletToken, assertPayableRequest, buildPaymentTransaction, preparePayment } from '../payment';
+import { useRecordPayment } from '../historyNotes';
+import { cancelNfc, holdReaderMode, isNfcCancelled, readUriFromTag } from '../nfc';
+import { notifyPayment } from '../notifications';
+import {
+  PaymentPlan,
+  WalletToken,
+  assertPayableRequest,
+  buildPaymentTransaction,
+  confirmPayment,
+  preparePayment,
+} from '../payment';
 import { TransferRequest, normalizeAmount, parseTransferRequest } from '../solanaPay';
 import { usePullToRefresh } from '../pullToRefresh';
-import { useSession } from '../session';
-import { signAndSend } from '../wallet';
+import { useConnection, useSession } from '../session';
 import {
   Avatar,
   BigAmount,
   Button,
   Card,
   Chip,
+  CoinGeckoCredit,
   Divider,
   ErrorBanner,
   Keypad,
@@ -37,16 +46,16 @@ import {
 type Step = 'home' | 'scanning' | 'review' | 'sending' | 'done';
 
 const TOKEN_COLORS = ['#2B2B31', '#5B3FBF', '#1F5FA8', '#B86B12', '#1E7F46'];
-const EMPTY_WALLET = 'This wallet is empty. Top it up from a devnet faucet first.';
 const PAYS_SELF = 'This sticker pays your own wallet, so no money would move. Use a different wallet to pay it.';
 
 const fmt = (v: number, digits = 2) => v.toLocaleString('en-US', { maximumFractionDigits: digits });
 
 export function BuyerScreen() {
-  const connection = useMemo(() => new Connection(RPC_URL, 'confirmed'), []);
+  const connection = useConnection();
   // Wallet dan saldonya milik sesi login (dipakai bersama tab Profile).
-  const { session, tokens: loadedTokens, balanceError, refreshBalances } = useSession();
+  const { session, tokens: loadedTokens, balanceError, refreshBalances, signAndSend } = useSession();
   const wallet = session?.publicKey ?? null;
+  const record = useRecordPayment();
   const tokens = useMemo<WalletToken[]>(() => loadedTokens ?? [], [loadedTokens]);
 
   const [step, setStep] = useState<Step>('home');
@@ -60,13 +69,13 @@ export function BuyerScreen() {
   const [manualLink, setManualLink] = useState('');
   const [selected, setSelected] = useState<WalletToken | null>(null);
   const [plan, setPlan] = useState<PaymentPlan | null>(null);
-  const [localRate, setLocalRate] = useState<number | null>(null);
   const [signature, setSignature] = useState<string | null>(null);
+  const { localRate, refreshRate } = useLocalRate();
 
-  useEffect(() => {
-    usdcToLocal().then(setLocalRate).catch(() => setLocalRate(null));
-    return cancelNfc;
-  }, []);
+  useEffect(() => cancelNfc, []);
+  // Selama tab Pay terbuka HP ini tetap di reader mode NFC, juga sesudah stiker / HP merchant
+  // terbaca, supaya Android tidak membacanya ulang lalu membuka link-nya di app lain (lihat nfc.ts).
+  useFocusEffect(useCallback(() => holdReaderMode(), []));
 
   const usdcMint = USDC_MINT.toBase58();
   const usdcBalance = tokens.find((t) => t.mint === usdcMint)?.uiAmount ?? 0;
@@ -82,6 +91,8 @@ export function BuyerScreen() {
   // Stiker yang membayar ke wallet yang sedang login: transfer ke akun yang sama tidak memindahkan
   // uang, dan tab Receive tidak akan pernah melihatnya masuk.
   const paysSelf = !!request && !!wallet && request.recipient.equals(wallet);
+  // Penerima di layar sukses dan di notifikasinya: nama toko dari tagihan, atau alamatnya kalau tanpa nama.
+  const payee = request ? (request.label ?? shortAddress(request.recipient.toBase58())) : 'merchant';
   const toLocal = (v: number) =>
     localRate ? `≈ ${(v * localRate).toFixed(2)} ${LOCAL_CURRENCY.toUpperCase()}` : null;
 
@@ -90,6 +101,9 @@ export function BuyerScreen() {
   // Naik setiap token dipilih, nominal diubah, stiker baru diterima, atau batal: hasil choose()
   // yang sudah tidak berlaku (berhasil maupun gagal) dibuang.
   const chooseRun = useRef(0);
+  // Naik setiap scan dimulai atau ditinggalkan (Cancel, back, pindah tab): hasil scan lama yang datang
+  // belakangan (mis. batal yang tertahan penutupan sesi NFC sebelumnya) tidak mengubah layar lagi.
+  const scanRun = useRef(0);
   useEffect(() => {
     const runs = payRun;
     return () => {
@@ -100,8 +114,8 @@ export function BuyerScreen() {
   // Tarik ke bawah di beranda: muat ulang saldo dan kurs.
   const refreshAll = useCallback(async () => {
     setError(null);
-    await Promise.all([usdcToLocal().then(setLocalRate).catch(() => {}), refreshBalances()]);
-  }, [refreshBalances]);
+    await Promise.all([refreshRate(), refreshBalances()]);
+  }, [refreshRate, refreshBalances]);
   usePullToRefresh(step === 'home' ? refreshAll : null);
   // Halaman baru mulai dari atas (beranda yang sempat digulir tidak menyembunyikan "Cancel").
   // Menunggu wallet masih halaman konfirmasi yang sama, jadi posisinya dibiarkan.
@@ -135,7 +149,10 @@ export function BuyerScreen() {
         if (current === 'home') return false;
         // Wallet sudah diminta tanda tangan: pembayaran tidak bisa dibatalkan lagi.
         if (current === 'sending') return true;
-        if (current === 'scanning') cancelNfc();
+        if (current === 'scanning') {
+          scanRun.current++;
+          cancelNfc();
+        }
         reset();
         return true;
       });
@@ -149,7 +166,9 @@ export function BuyerScreen() {
     () =>
       navigation.addListener('blur', () => {
         if (stepRef.current !== 'scanning') return;
-        cancelNfc();
+        scanRun.current++;
+        // Hanya sesi baca milik tab ini: stiker yang baru mulai ditulis di tab Receive tidak ikut batal.
+        cancelNfc('read');
         setStep('home');
       }),
     [navigation],
@@ -186,13 +205,17 @@ export function BuyerScreen() {
   }
 
   async function scan() {
+    const run = ++scanRun.current;
     setError(null);
     setShowTestInput(false); // lihat acceptLink
     setStep('scanning');
     try {
-      acceptLink(await readUriFromTag());
+      const url = await readUriFromTag();
+      if (run !== scanRun.current) return;
+      acceptLink(url);
       Vibration.vibrate(40);
     } catch (e: any) {
+      if (run !== scanRun.current) return;
       setStep('home');
       // Batal bukan kegagalan: cukup kembali ke beranda tanpa pesan error.
       if (!isNfcCancelled(e)) setError(friendlyError(e));
@@ -209,7 +232,7 @@ export function BuyerScreen() {
   }
 
   async function choose(token: WalletToken) {
-    if (!request || paysSelf) return;
+    if (!request || !wallet || paysSelf) return;
     const run = ++chooseRun.current;
     const stale = () => run !== chooseRun.current;
     setSelected(token);
@@ -217,7 +240,28 @@ export function BuyerScreen() {
     setError(null);
     setBusy(true);
     try {
-      const next = await preparePayment(request, token, amount);
+      const next = await preparePayment(request, token, wallet, amount);
+      if (!stale()) setPlan(next);
+    } catch (e: any) {
+      if (!stale()) setError(friendlyError(e));
+    } finally {
+      if (!stale()) setBusy(false);
+    }
+  }
+
+  /**
+   * Setelah pembayaran swap gagal (mis. harga lewat batas slippage), quote lamanya jangan dipakai lagi: ambil quote
+   * baru biar "Max ... spent" di layar sudah harga terkini sebelum Pay ditekan lagi. Pesan error pembayarannya tetap
+   * tampil; Pay mati selama quote baru dimuat.
+   */
+  async function requote(old: PaymentPlan) {
+    if (!wallet) return;
+    const run = ++chooseRun.current;
+    const stale = () => run !== chooseRun.current;
+    setPlan(null);
+    setBusy(true);
+    try {
+      const next = await preparePayment(old.request, old.payWith, wallet, old.amount);
       if (!stale()) setPlan(next);
     } catch (e: any) {
       if (!stale()) setError(friendlyError(e));
@@ -239,15 +283,36 @@ export function BuyerScreen() {
       if (stale()) return; // batal sebelum wallet dibuka
       const sig = await signAndSend(transaction, minContextSlot);
       if (stale()) return;
-      await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight });
+      try {
+        // Transaksi yang masuk ke jaringan tapi gagal dilempar sebagai error: layar sukses dan notifikasinya
+        // tidak pernah muncul untuk pembayaran yang tidak memindahkan USDC.
+        await confirmPayment(connection, { signature: sig, blockhash, lastValidBlockHeight });
+      } finally {
+        // Nama toko dan note tagihan dicatat untuk tab History (juga kalau pembayarannya gagal di jaringan:
+        // barisnya tetap bernama toko), lalu riwayatnya dimuat ulang supaya pembayaran ini langsung terlihat.
+        void record(sig, {
+          label: request?.label,
+          message: request?.message,
+          paidWith: livePlan.payWith.symbol !== 'USDC' ? livePlan.payWith.symbol : undefined,
+        });
+      }
       if (stale()) return;
       setSignature(sig);
       Vibration.vibrate([0, 30, 60, 30]);
       setStep('done');
+      void notifyPayment({
+        kind: 'sent',
+        amount,
+        to: payee,
+        note: request?.message,
+        paidWith: livePlan.payWith.symbol,
+        signature: sig,
+      });
     } catch (e: any) {
       if (stale()) return;
       setStep('review');
       setError(friendlyError(e));
+      if (livePlan.quote) void requote(livePlan);
     }
   }
 
@@ -260,15 +325,19 @@ export function BuyerScreen() {
           <SuccessMark />
           <Text style={styles.hero}>Payment successful</Text>
           <Text style={[styles.subtitle, { textAlign: 'center' }]}>
-            to {request?.label ?? (request ? shortAddress(request.recipient.toBase58()) : 'merchant')}
+            to {payee}
           </Text>
         </View>
         <Card style={{ padding: 20, gap: 14 }}>
           <BigAmount value={amount} unit="USDC" size={44} />
           {toLocal(Number(amount)) && (
-            <Text style={[styles.label, { textAlign: 'center' }]}>{toLocal(Number(amount))}</Text>
+            <>
+              <Text style={[styles.label, { textAlign: 'center' }]}>{toLocal(Number(amount))}</Text>
+              <CoinGeckoCredit />
+            </>
           )}
           <Divider />
+          {request?.message ? <Row label="Note" value={request.message} /> : null}
           <Row label="Paid with" value={(livePlan?.payWith ?? selected)?.symbol ?? 'USDC'} />
           <Row label="Transaction" value={signature ? shortAddress(signature) : '-'} />
           <Pressable onPress={() => Linking.openURL(explorer)}>
@@ -332,6 +401,10 @@ export function BuyerScreen() {
                 .filter(Boolean)
                 .join('  ·  ')}
             </Text>
+            {/* Kurs lokal, dan (di mainnet) cek likuiditas token non-USDC beserta pesan penolakannya,
+                datang dari CoinGecko. Di mainnet kreditnya selalu tampil: tidak muncul-hilang mengikuti
+                token yang dipilih, yang membuat keypad di bawahnya bergeser. */}
+            {localRate || SWAP_ENABLED ? <CoinGeckoCredit /> : null}
           </View>
 
           {request?.message ? (
@@ -350,6 +423,7 @@ export function BuyerScreen() {
                 setCustomAmount((v) => applyKey(v, k));
                 setPlan(null);
                 setSelected(null);
+                setError(null); // penolakan token tadi untuk nominal lama
               }}
             />
           )}
@@ -414,12 +488,15 @@ export function BuyerScreen() {
 
         {livePlan && (
           <Card style={{ gap: 10 }}>
-            <Row label="Merchant receives" value={`${livePlan.amount} USDC`} strong />
+            {/* Fee 1% Tapdrop ditanggung merchant dan tidak ditulis ke pembeli: pembeli cukup melihat harga yang
+                dibayarnya, seperti MDR QRIS. Pembagiannya (99% merchant, 1% Tapdrop) terjadi sendiri di transaksi. */}
+            <Row label="Total" value={`${livePlan.amount} USDC`} strong />
             {livePlan.quote ? (
               <>
                 <Row label={`Max ${livePlan.payWith.symbol} spent`} value={livePlan.maxInputUi.toFixed(6)} />
                 <Row label="Price impact" value={`${((livePlan.priceImpact ?? 0) * 100).toFixed(2)}%`} />
                 <Chip label="✓ Liquidity check passed" />
+                <CoinGeckoCredit style={{ alignSelf: 'flex-start' }} />
               </>
             ) : (
               <Row label="Swap" value="Not needed" />
@@ -444,8 +521,8 @@ export function BuyerScreen() {
           <TapTarget
             active
             size={140}
-            label="Hold near the sticker"
-            sublabel="Hold the back of your phone to the merchant’s NFC sticker"
+            label="Hold near the merchant"
+            sublabel="Hold the back of your phone to the merchant’s phone or NFC sticker"
           />
         </View>
         <TabFooter>
@@ -453,6 +530,7 @@ export function BuyerScreen() {
             title="Cancel"
             variant="secondary"
             onPress={() => {
+              scanRun.current++;
               cancelNfc();
               setStep('home');
             }}
@@ -526,6 +604,8 @@ export function BuyerScreen() {
           </View>
         )}
       </Card>
+      {/* Kurs lokal di baris saldo USDC berasal dari CoinGecko. */}
+      {localRate ? <CoinGeckoCredit /> : null}
 
       {/* Pesan status ikut di atas tombol, bukan di ujung isi yang bisa jatuh di bawah layar. */}
       <TabFooter>

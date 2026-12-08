@@ -40,10 +40,13 @@ yarn-error.*
 /ios
 /android
 
-# env: berisi API key, jangan di-commit. Daftar variabelnya ada di .env.example.
+# env: setelan lokal (tanpa API key), jangan di-commit. Daftar variabelnya ada di .env.example.
 .env
 .env.*
 !.env.example
+# proxy/ (Cloudflare Worker): state lokal wrangler dan secret untuk `wrangler dev`
+proxy/.wrangler/
+proxy/.dev.vars*
 
 # hasil build lokal (gradle / eas build --local)
 *.apk
@@ -69,3 +72,5 @@ Desktop.ini
 
 # pengaturan lokal Claude Code
 .claude/settings.local.json
+# catatan serah-terima antar agent (lokal, bukan bagian repo)
+HANDOFF.md

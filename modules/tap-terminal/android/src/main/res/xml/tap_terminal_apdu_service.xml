@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  requireDeviceUnlock=false: HP terkunci tidak memunculkan permintaan buka kunci kalau dibaca HP lain.
+  Service-nya sendiri hanya menjawab selagi Tapdrop terbuka di depan dan sedang menampilkan tagihan.
+-->
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/tap_terminal_service_description"
+  android:requireDeviceUnlock="false">
+  <aid-group
+    android:category="other"
+    android:description="@string/tap_terminal_aid_group_description">
+    <!-- Aplikasi NDEF NFC Forum Type 4 Tag (mapping 2.0). -->
+    <aid-filter android:name="D2760000850101" />
+  </aid-group>
+</host-apdu-service>

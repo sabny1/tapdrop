@@ -1,0 +1,24 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.NFC" />
+  <!-- Tidak wajib: HP tanpa HCE tetap bisa memasang app (dan tetap bisa memakai stiker NFC). -->
+  <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
+
+  <application>
+    <!--
+      HP merchant jadi tag NFC (Host Card Emulation): saat HP lain membaca, Android meneruskan
+      perintah untuk aplikasi NDEF (AID D2760000850101) ke service ini, yang menjawab seperti stiker
+      NFC Forum Type 4 berisi link tagihan. BIND_NFC_SERVICE: hanya sistem NFC yang boleh memakainya.
+    -->
+    <service
+      android:name="expo.modules.tapterminal.TapTerminalService"
+      android:exported="true"
+      android:permission="android.permission.BIND_NFC_SERVICE">
+      <intent-filter>
+        <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.nfc.cardemulation.host_apdu_service"
+        android:resource="@xml/tap_terminal_apdu_service" />
+    </service>
+  </application>
+</manifest>
