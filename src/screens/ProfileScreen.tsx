@@ -23,6 +23,7 @@ import {
   styles,
 } from '../ui';
 import { IS_SEEKER } from '../wallet';
+import { TokenLogo } from '../components/TokenLogo';
 
 const TOKEN_COLORS = ['#5B3FBF', '#1F5FA8', '#B86B12', '#1E7F46', '#2B2B31'];
 
@@ -136,14 +137,21 @@ export function ProfileScreen() {
         <ListRow
           highlight
           icon="usdc"
+          logo={<TokenLogo uri={null} symbol="USDC" size={38} />}
           title="USDC"
           subtitle={localRate ? `≈ ${(usdc * localRate).toFixed(2)} ${LOCAL_CURRENCY.toUpperCase()}` : 'Stablecoin'}
           value={loading ? '…' : fmt(usdc)}
         />
-        <ListRow icon="coins" title="SOL" subtitle="Pays network fees" value={loading ? '…' : fmt(sol, 4)} />
+        <ListRow
+          icon="coins"
+          logo={<TokenLogo uri={null} symbol="SOL" size={38} />}
+          title="SOL"
+          subtitle="Pays network fees"
+          value={loading ? '…' : fmt(sol, 4)}
+        />
         {others.map((t, i) => (
           <View key={t.mint} style={s.tokenRow}>
-            <Avatar label={t.symbol} size={38} color={TOKEN_COLORS[i % TOKEN_COLORS.length]} />
+            <TokenLogo uri={null} symbol={t.symbol} size={38} fallbackColor={TOKEN_COLORS[i % TOKEN_COLORS.length]} />
             <Text style={[styles.value, { flex: 1 }]}>{t.symbol}</Text>
             <Text style={s.tokenAmount}>{fmt(t.uiAmount, 4)}</Text>
           </View>

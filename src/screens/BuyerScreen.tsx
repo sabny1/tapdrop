@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, Keyboard, Linking, Pressable, ScrollView, Text, TextInput, Vibration, View } from 'react-native';
 import { router, useFocusEffect, useNavigation } from 'expo-router';
 import { TabFooter, useScrollTopOn } from '../components/TabScreen';
+import { TokenLogo } from '../components/TokenLogo';
 import { CLUSTER, LOCAL_CURRENCY, SWAP_ENABLED, USDC_MINT } from '../config';
 import { EMPTY_WALLET } from '../networkText';
 import { useLocalRate } from '../coingecko';
@@ -474,7 +475,7 @@ export function BuyerScreen() {
                       backgroundColor: active ? colors.ink : colors.surface,
                     }}
                   >
-                    <Avatar label={t.symbol} size={34} color={TOKEN_COLORS[i % TOKEN_COLORS.length]} />
+                    <TokenLogo uri={null} symbol={t.symbol} size={34} fallbackColor={TOKEN_COLORS[i % TOKEN_COLORS.length]} />
                     <View>
                       <Text style={{ color: active ? colors.inkText : colors.text, fontWeight: '700', fontSize: 15 }}>
                         {t.symbol}
@@ -560,6 +561,7 @@ export function BuyerScreen() {
         <ListRow
           highlight
           icon="usdc"
+          logo={<TokenLogo uri={null} symbol="USDC" size={38} />}
           title="USDC balance"
           subtitle={toLocal(usdcBalance) ?? `Network: ${CLUSTER}`}
           value={loading ? '…' : fmt(usdcBalance)}

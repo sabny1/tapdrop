@@ -485,6 +485,8 @@ export function MiniIcon({ name, size = 38 }: { name: IconName; size?: number })
 /** Baris daftar di dalam kartu kaca: ikon, judul, keterangan, nilai, panah. */
 export function ListRow(props: {
   icon: IconName;
+  /** Menggantikan ikon kecil, mis. logo koin. */
+  logo?: React.ReactNode;
   title: string;
   subtitle?: string;
   value?: string;
@@ -498,7 +500,7 @@ export function ListRow(props: {
       disabled={!props.onPress}
       style={({ pressed }) => [s.listRow, props.highlight && s.listRowHi, pressed && { backgroundColor: colors.pressed }]}
     >
-      <MiniIcon name={props.icon} />
+      {props.logo ?? <MiniIcon name={props.icon} />}
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={s.listTitle}>{props.title}</Text>
         {props.subtitle ? <Text style={s.listSub}>{props.subtitle}</Text> : null}

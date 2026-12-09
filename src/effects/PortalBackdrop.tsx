@@ -84,7 +84,10 @@ export const PortalBackdrop = memo(function PortalBackdrop(props: {
       }}
     >
       {portalEffect && w > 0 ? (
-        <Canvas ref={ref} style={StyleSheet.absoluteFill} opaque>
+        /* Jangan pakai `opaque`: itu memaksa Skia memakai SurfaceView, dan di build release layar tab app jadi tidak
+            tampak setelah kembali dari halaman yang dibuka di atasnya (Profile > All assets > kembali). Tanpa `opaque`
+            Skia memakai TextureView. */
+        <Canvas ref={ref} style={StyleSheet.absoluteFill}>
           <Fill>
             <Shader source={portalEffect} uniforms={uniforms} />
           </Fill>
