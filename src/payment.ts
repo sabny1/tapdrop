@@ -186,18 +186,28 @@ const EXTRA_COMPUTE_UNITS = 80_000;
 const MAX_COMPUTE_UNITS = 1_400_000;
 /** SetComputeUnitLimit di program Compute Budget: byte pertama 2, lalu jumlah CU (u32 little-endian). */
 const SET_COMPUTE_UNIT_LIMIT = 2;
+/** SetComputeUnitPrice: byte pertama 3, lalu harga per CU dalam microLamports (u64 little-endian). */
+const SET_COMPUTE_UNIT_PRICE = 3;
 
+function isBudgetIx(ix: TransactionInstruction, kind: number, size: number): boolean {
+  return ix.programId.equals(ComputeBudgetProgram.programId) && ix.data.length >= size && ix.data[0] === kind;
+}
+
+/**
+ * Fee prioritas = harga per CU x batas CU, dan Jupiter menghitung harganya dari batas CU-nya sendiri. Jadi waktu
+ * batasnya ditambah, harganya diturunkan sebanding: total fee prioritas pembeli tetap sebesar hitungan Jupiter
+ * (tanpa ini ikut naik, sampai ~0.004 SOL per pembayaran waktu jaringan padat).
+ */
 function withComputeMargin(instructions: TransactionInstruction[]): TransactionInstruction[] {
+  const limitIx = instructions.find((ix) => isBudgetIx(ix, SET_COMPUTE_UNIT_LIMIT, 5));
+  if (!limitIx) return instructions;
+  const before = limitIx.data.readUInt32LE(1);
+  const after = Math.min(before + EXTRA_COMPUTE_UNITS, MAX_COMPUTE_UNITS);
   return instructions.map((ix) => {
-    if (
-      !ix.programId.equals(ComputeBudgetProgram.programId) ||
-      ix.data.length < 5 ||
-      ix.data[0] !== SET_COMPUTE_UNIT_LIMIT
-    ) {
-      return ix;
-    }
-    const units = Math.min(ix.data.readUInt32LE(1) + EXTRA_COMPUTE_UNITS, MAX_COMPUTE_UNITS);
-    return ComputeBudgetProgram.setComputeUnitLimit({ units });
+    if (ix === limitIx) return ComputeBudgetProgram.setComputeUnitLimit({ units: after });
+    if (!isBudgetIx(ix, SET_COMPUTE_UNIT_PRICE, 9)) return ix;
+    const microLamports = (ix.data.readBigUInt64LE(1) * BigInt(before)) / BigInt(after);
+    return ComputeBudgetProgram.setComputeUnitPrice({ microLamports });
   });
 }
 
@@ -221,6 +231,11 @@ function assertFitsInOneTransaction(transaction: VersionedTransaction): void {
     staticAccountKeys.length +
     addressTableLookups.reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0);
   if (bytes > PACKET_DATA_SIZE || accounts > MAX_TX_ACCOUNTS) throw new Error(ROUTE_TOO_LARGE);
+}
+
+/** Error dari guard di atas. Quote ulang tidak menolong (rutenya tetap sama), jadi pembeli harus memilih token lain. */
+export function isRouteTooLarge(e: unknown): boolean {
+  return e instanceof Error && e.message === ROUTE_TOO_LARGE;
 }
 
 /**

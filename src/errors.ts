@@ -8,6 +8,14 @@ export function httpError(message: string, status: number): Error {
 }
 
 /**
+ * Pembayaran swap gagal, lalu quote barunya juga gagal dimuat. Pesan pembayarannya tetap di depan (pembeli harus tahu
+ * percobaan tadi gagal), disusul cara memuat harga baru. Error quote-nya sendiri muncul waktu token itu ditekan lagi.
+ */
+export function requoteFailedMessage(payError: string, symbol: string): string {
+  return `${payError}\nTap ${symbol} again to get a new price.`;
+}
+
+/**
  * Ubah error teknis (wallet, jaringan, Solana) jadi pesan singkat berbahasa Inggris.
  * Pesan buatan app sendiri sudah berbahasa Inggris, jadi diteruskan apa adanya.
  */

@@ -64,6 +64,7 @@
           "abis": ["arm64-v8a"]
         }
       ],
+      "./plugins/withNativeBuildLimit",
       "expo-router"
     ],
     "extra": {

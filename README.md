@@ -323,6 +323,7 @@ npx eas-cli@latest build -p android --profile preview
 - EAS doesn't read `.env`. The `EXPO_PUBLIC_*` values for EAS builds are in `eas.json`.
 - In a fork, delete `"projectId"` under `extra.eas` in `app.json`, then run `npx eas-cli@latest init` to create your own EAS project. `app.json` points to this repository's EAS project, and `eas init` keeps an ID that is already there.
 - The APK is built for `arm64-v8a` only (`plugins/withAndroidAbis.js`, set in `app.json`). Compiling the native code for all four Android ABIs ran past the free plan's 45-minute build limit. Add ABIs in that plugin's `abis` option if you need them.
+- Native C++ builds run one module at a time (`plugins/withNativeBuildLimit.js`). When Gradle compiled Skia, Reanimated, Worklets and the other native modules all at once, the 16 GB EAS build worker ran out of memory and the compiler was killed. The same plugin keeps R8 (minify) from running alongside a native build, compiles release C++ without debug info (`-g0`; the APK's native libraries are stripped anyway), and caps the Kotlin daemon heap at 2 GB.
 
 ### Deploy your own proxy
 
@@ -421,7 +422,7 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 | `modules/tap-terminal/` | Android HCE service: the merchant phone answers like an NFC tag |
 | `modules/wallet-detect/` | Finds installed MWA wallets and verifies wallet App Links |
 | `proxy/` | Cloudflare Worker that holds the CoinGecko and Jupiter API keys |
-| `plugins/` | Config plugins: Android ABIs for release builds (`arm64-v8a`) and the Windows CMake path fix |
+| `plugins/` | Config plugins: Android ABIs for release builds (`arm64-v8a`), one native C++ build at a time (memory), and the Windows CMake path fix |
 | `metro.config.js` | The template's Metro config plus the guard that keeps API keys out of the bundle |
 | `eas.json` | EAS build profiles (`preview` makes the APK) |
 

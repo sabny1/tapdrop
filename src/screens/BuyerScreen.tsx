@@ -5,7 +5,7 @@ import { TabFooter, useScrollTopOn } from '../components/TabScreen';
 import { CLUSTER, LOCAL_CURRENCY, SWAP_ENABLED, USDC_MINT } from '../config';
 import { EMPTY_WALLET } from '../networkText';
 import { useLocalRate } from '../coingecko';
-import { friendlyError } from '../errors';
+import { friendlyError, requoteFailedMessage } from '../errors';
 import { useRecordPayment } from '../historyNotes';
 import { cancelNfc, holdReaderMode, isNfcCancelled, readUriFromTag } from '../nfc';
 import { notifyPayment } from '../notifications';
@@ -15,6 +15,7 @@ import {
   assertPayableRequest,
   buildPaymentTransaction,
   confirmPayment,
+  isRouteTooLarge,
   preparePayment,
 } from '../payment';
 import { TransferRequest, normalizeAmount, parseTransferRequest } from '../solanaPay';
@@ -251,10 +252,10 @@ export function BuyerScreen() {
 
   /**
    * Setelah pembayaran swap gagal (mis. harga lewat batas slippage), quote lamanya jangan dipakai lagi: ambil quote
-   * baru biar "Max ... spent" di layar sudah harga terkini sebelum Pay ditekan lagi. Pesan error pembayarannya tetap
-   * tampil; Pay mati selama quote baru dimuat.
+   * baru biar "Max ... spent" di layar sudah harga terkini sebelum Pay ditekan lagi. Pesan error pembayarannya
+   * (`payError`) tetap tampil, juga kalau quote barunya gagal dimuat; Pay mati selama quote baru dimuat.
    */
-  async function requote(old: PaymentPlan) {
+  async function requote(old: PaymentPlan, payError: string) {
     if (!wallet) return;
     const run = ++chooseRun.current;
     const stale = () => run !== chooseRun.current;
@@ -263,8 +264,8 @@ export function BuyerScreen() {
     try {
       const next = await preparePayment(old.request, old.payWith, wallet, old.amount);
       if (!stale()) setPlan(next);
-    } catch (e: any) {
-      if (!stale()) setError(friendlyError(e));
+    } catch {
+      if (!stale()) setError(requoteFailedMessage(payError, old.payWith.symbol));
     } finally {
       if (!stale()) setBusy(false);
     }
@@ -311,8 +312,11 @@ export function BuyerScreen() {
     } catch (e: any) {
       if (stale()) return;
       setStep('review');
-      setError(friendlyError(e));
-      if (livePlan.quote) void requote(livePlan);
+      const message = friendlyError(e);
+      setError(message);
+      // Rute swap yang kebesaran tetap kebesaran walau di-quote ulang: Pay dimatikan sampai pembeli memilih token lagi.
+      if (isRouteTooLarge(e)) setPlan(null);
+      else if (livePlan.quote) void requote(livePlan, message);
     }
   }
 

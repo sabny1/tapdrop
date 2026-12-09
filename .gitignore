@@ -73,4 +73,5 @@ Desktop.ini
 # pengaturan lokal Claude Code
 .claude/settings.local.json
 # catatan serah-terima antar agent (lokal, bukan bagian repo)
-HANDOFF.md
+HANDOFF*.md
+/handoff-tests/

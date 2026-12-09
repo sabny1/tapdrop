@@ -6,7 +6,7 @@ import { TabFooter, useScrollTopOn } from '../components/TabScreen';
 import { LOCAL_CURRENCY, USDC_DECIMALS } from '../config';
 import { useLocalRate } from '../coingecko';
 import { friendlyError } from '../errors';
-import { FEE_LABEL, feeNotice } from '../fee';
+import { FEE_LABEL, amountCaption } from '../fee';
 import { useRecordPayment } from '../historyNotes';
 import { createInvoice, waitForPayment, type PaymentResult } from '../merchant';
 import { notifyPayment } from '../notifications';
@@ -109,10 +109,11 @@ export function MerchantScreen() {
   }
 
   const hasAmount = Number(amount) > 0;
-  const localText =
-    localRate && hasAmount
-      ? `≈ ${(Number(amount) * localRate).toFixed(2)} ${LOCAL_CURRENCY.toUpperCase()}`
-      : 'Enter the amount to charge';
+  // Fee 1% dipotong dari bagian merchant, jadi dikasih tahu sebelum dia menagih (di baris ini), bukan baru di struk.
+  const localText = amountCaption(
+    localRate && hasAmount ? `≈ ${(Number(amount) * localRate).toFixed(2)} ${LOCAL_CURRENCY.toUpperCase()}` : null,
+    recipient,
+  );
 
   async function start(kind: StartKind) {
     // Tombol stiker bisa ditekan selagi keyboard terbuka (mengedit wallet penerima), padahal
@@ -489,10 +490,6 @@ export function MerchantScreen() {
       {/* Tombol utama (dan error-nya) tetap di atas tab bar, walau keypad mendorong isi ke bawah. */}
       <TabFooter>
         <ErrorBanner message={error} numberOfLines={3} />
-        {/* Fee 1% dipotong dari bagian merchant, jadi dikasih tahu sebelum dia menagih, bukan baru di struk. */}
-        {feeNotice(recipient) ? (
-          <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>{feeNotice(recipient)}</Text>
-        ) : null}
         {canTapPhone ? (
           <Button
             title={hasAmount ? `Charge ${normalizeAmount(amount)} USDC` : 'Charge'}

@@ -12,12 +12,22 @@ export const FEE_BPS = 100;
 export const FEE_LABEL = `Tapdrop fee (${FEE_BPS / 100}%)`;
 
 /**
- * Kalimat buat merchant di Receive sebelum menagih, karena fee-nya dipotong dari uang yang dia terima. null kalau
+ * Teks fee buat merchant di Receive sebelum menagih, karena fee-nya dipotong dari uang yang dia terima. null kalau
  * tagihan ke `recipient` (alamat yang diketik) tidak kena fee: build tanpa wallet fee, atau tagihan ke wallet fee itu.
  */
 export function feeNotice(recipient: string): string | null {
   if (!FEE_WALLET || recipient.trim() === FEE_WALLET.toBase58()) return null;
-  return `Tapdrop keeps ${FEE_BPS / 100}% of each payment made with the Tapdrop app.`;
+  return FEE_LABEL;
+}
+
+/**
+ * Baris kecil di bawah nominal di Receive: harga lokal (null kalau belum ada) plus fee Tapdrop. Fee-nya ikut di baris
+ * ini, bukan baris baru, supaya baris keypad terakhir tetap kelihatan di HP 360x800 dp tanpa scroll.
+ */
+export function amountCaption(localPrice: string | null, recipient: string): string {
+  const fee = feeNotice(recipient);
+  if (localPrice) return fee ? `${localPrice} · ${fee}` : localPrice;
+  return fee ? `Enter an amount · ${fee}` : 'Enter the amount to charge';
 }
 
 /** 1% dari `units` (satuan terkecil USDC), dibulatkan setengah ke atas: 2500000n -> 25000n. */
