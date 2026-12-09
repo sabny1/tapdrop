@@ -324,6 +324,7 @@ npx eas-cli@latest build -p android --profile preview
 - In a fork, delete `"projectId"` under `extra.eas` in `app.json`, then run `npx eas-cli@latest init` to create your own EAS project. `app.json` points to this repository's EAS project, and `eas init` keeps an ID that is already there.
 - The APK is built for `arm64-v8a` only (`plugins/withAndroidAbis.js`, set in `app.json`). Compiling the native code for all four Android ABIs ran past the free plan's 45-minute build limit. Add ABIs in that plugin's `abis` option if you need them.
 - Native C++ builds run one module at a time (`plugins/withNativeBuildLimit.js`). When Gradle compiled Skia, Reanimated, Worklets and the other native modules all at once, the 16 GB EAS build worker ran out of memory and the compiler was killed. The same plugin keeps R8 (minify) from running alongside a native build, compiles release C++ without debug info (`-g0`; the APK's native libraries are stripped anyway), and caps the Kotlin daemon heap at 2 GB.
+- Release builds skip R8 minification (`plugins/withoutReleaseMinify.js`). The first R8 build left the tab screens invisible after going back from Assets, while the same code without R8 works.
 
 ### Deploy your own proxy
 

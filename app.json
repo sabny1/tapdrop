@@ -65,6 +65,7 @@
         }
       ],
       "./plugins/withNativeBuildLimit",
+      "./plugins/withoutReleaseMinify",
       "expo-router"
     ],
     "extra": {
