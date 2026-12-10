@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
-import { CLUSTER, LOCAL_CURRENCY } from '../config';
+import { CLUSTER } from '../config';
 import { useLocalRate } from '../coingecko';
 import { friendlyError } from '../errors';
 import { useHistory, type HistoryEntry } from '../history';
@@ -30,9 +30,9 @@ export function amountText(entry: HistoryEntry): string | null {
 }
 
 /** Nilai lokal hitungan Tapdrop (kurs USDC hari ini dari CoinGecko); tidak ada untuk transaksi gagal. */
-export function localText(entry: HistoryEntry, localRate: number | null): string | null {
+export function localText(entry: HistoryEntry, localRate: number | null, currency: string): string | null {
   if (entry.failed || entry.amount === null || !localRate) return null;
-  return localMoney(Number(entry.amount), localRate, LOCAL_CURRENCY);
+  return localMoney(Number(entry.amount), localRate, currency);
 }
 
 function subtitle(entry: HistoryEntry, note?: PaymentNote): string {
@@ -71,11 +71,12 @@ function DirectionBadge({ entry }: { entry: HistoryEntry }) {
   );
 }
 
-function EntryRow({ entry, note, localRate }: { entry: HistoryEntry; note?: PaymentNote; localRate: number | null }) {
+function EntryRow(props: { entry: HistoryEntry; note?: PaymentNote; localRate: number | null; currency: string }) {
+  const { entry, note, localRate, currency } = props;
   const title = entryTitle(entry, note);
   const sub = subtitle(entry, note);
   const amount = amountText(entry);
-  const local = localText(entry, localRate);
+  const local = localText(entry, localRate, currency);
   return (
     <Pressable
       onPress={() => router.push({ pathname: '/history/[signature]', params: { signature: entry.signature } })}
@@ -127,7 +128,7 @@ export function HistoryScreen() {
 
   const history = useHistory(opened ? owner : null);
   const notes = useHistoryNotes();
-  const { localRate, refreshRate } = useLocalRate();
+  const { currency, localRate, refreshRate } = useLocalRate();
   const { data, dataUpdatedAt, refetch } = history;
 
   // Tab dibuka lagi: muatan yang sedang jalan (mis. refresh setelah bayar, atau Load more) ditunggu saja,
@@ -161,7 +162,7 @@ export function HistoryScreen() {
   } else {
     const entries = unique(data.pages.flatMap((page) => page.entries));
     // Ada nilai lokal di layar: penjelasan dan kredit CoinGecko-nya ikut tampil.
-    const showsLocal = entries.some((e) => localText(e, localRate) !== null);
+    const showsLocal = entries.some((e) => localText(e, localRate, currency) !== null);
     body = (
       <>
         {/* Tarik-ke-bawah yang gagal: daftar lama tetap tampil, tapi jangan diam saja. Selama muatan berikutnya
@@ -182,7 +183,13 @@ export function HistoryScreen() {
               <SectionLabel>{group.label}</SectionLabel>
               <Card glow={i === 0} style={s.list}>
                 {group.entries.map((entry) => (
-                  <EntryRow key={entry.signature} entry={entry} note={notes[entry.signature]} localRate={localRate} />
+                  <EntryRow
+                    key={entry.signature}
+                    entry={entry}
+                    note={notes[entry.signature]}
+                    localRate={localRate}
+                    currency={currency}
+                  />
                 ))}
               </Card>
             </View>

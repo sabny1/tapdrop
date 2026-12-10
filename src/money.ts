@@ -80,9 +80,40 @@ export function tokenAmount(v: number): string {
   return trimZeros(v.toFixed(Math.max(4, decimalsFor(v, 4))));
 }
 
+/** Mata uang yang di kehidupan sehari-hari tidak memakai sen. */
+const NO_CENTS = new Set(['idr', 'jpy', 'vnd', 'krw']);
+
+export function localDecimals(currency: string): number {
+  return NO_CENTS.has(currency) ? 0 : 2;
+}
+
+/** Nilai yang sudah dalam mata uang lokal, mis. "1,234.56 SGD" atau "17,500 IDR". */
+export function localAmount(value: number, currency: string): string {
+  return `${grouped(value, localDecimals(currency))} ${currency.toUpperCase()}`;
+}
+
 /** Nilai USD dalam mata uang lokal (kurs USDC dari CoinGecko), mis. "≈ 1,234.56 SGD". */
 export function localMoney(valueUsd: number, rate: number, currency: string): string {
-  return `≈ ${grouped(valueUsd * rate, 2)} ${currency.toUpperCase()}`;
+  return `≈ ${localAmount(valueUsd * rate, currency)}`;
+}
+
+/** Perubahan nilai (USD) dalam mata uang lokal dengan tanda, mis. "+1,234 IDR" atau "−0.05 SGD". */
+export function signedLocal(valueUsd: number, rate: number, currency: string): string {
+  const factor = 10 ** localDecimals(currency);
+  const rounded = Math.round(Math.abs(valueUsd * rate) * factor) / factor;
+  const sign = rounded === 0 ? '' : valueUsd > 0 ? '+' : MINUS;
+  return `${sign}${localAmount(rounded, currency)}`;
+}
+
+/**
+ * Harga yang diketik dalam mata uang lokal jadi nominal tagihan USDC (dibulatkan ke 4 desimal). `rate` = harga
+ * 1 USDC dalam mata uang itu. null kalau belum ada harga atau kurs, atau hasilnya nol.
+ */
+export function localToUsdc(local: string, rate: number | null): string | null {
+  const value = Number(local);
+  if (!rate || !(rate > 0) || !(value > 0)) return null;
+  const usdc = (value / rate).toFixed(4);
+  return Number(usdc) > 0 ? trimZeros(usdc) : null;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

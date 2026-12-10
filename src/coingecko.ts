@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { API_HEADERS, COINGECKO_BASE_URL, LOCAL_CURRENCY, MIN_VOLUME_24H_USD } from './config';
+import { API_HEADERS, COINGECKO_BASE_URL, MIN_VOLUME_24H_USD } from './config';
+import { useCurrency } from './currency';
 import { httpError } from './errors';
 
 /**
@@ -18,12 +19,12 @@ async function cg<T>(path: string): Promise<T> {
 }
 
 /** Harga 1 USDC dalam mata uang lokal, untuk menampilkan "≈ S$6.05". */
-export async function usdcToLocal(): Promise<number> {
+export async function usdcToLocal(currency: string): Promise<number> {
   const data = await cg<Record<string, Record<string, number>>>(
-    `/simple/price?ids=usd-coin&vs_currencies=${LOCAL_CURRENCY}`,
+    `/simple/price?ids=usd-coin&vs_currencies=${currency}`,
   );
-  const rate = data['usd-coin']?.[LOCAL_CURRENCY];
-  if (typeof rate !== 'number') throw new Error(`No ${LOCAL_CURRENCY.toUpperCase()} exchange rate available`);
+  const rate = data['usd-coin']?.[currency];
+  if (typeof rate !== 'number') throw new Error(`No ${currency.toUpperCase()} exchange rate available`);
   return rate;
 }
 
@@ -32,19 +33,37 @@ const RATE_FRESH_MS = 60_000;
 
 /**
  * Kurs USDC → mata uang lokal, dipakai bersama semua tab lewat React Query: satu permintaan ke
- * CoinGecko untuk semua layar. `localRate` null selama belum pernah berhasil dimuat. `refreshRate`
- * (untuk tarik-ke-bawah) memuat ulang dan tidak pernah melempar error.
+ * CoinGecko untuk semua layar. `currency` mata uang pilihan pengguna. `localRate` null selama kurs mata uang
+ * itu belum pernah berhasil dimuat, `rateAt` waktu kursnya diambil. `refreshRate` (untuk tarik-ke-bawah)
+ * memuat ulang dan tidak pernah melempar error.
  */
 export function useLocalRate() {
-  const { data, refetch } = useQuery({
-    queryKey: ['coingecko', 'usdc-price', LOCAL_CURRENCY],
-    queryFn: usdcToLocal,
+  const { currency } = useCurrency();
+  const { data, dataUpdatedAt, refetch } = useQuery({
+    queryKey: ['coingecko', 'usdc-price', currency],
+    queryFn: () => usdcToLocal(currency),
     staleTime: RATE_FRESH_MS,
   });
   const refreshRate = useCallback(async () => {
     await refetch();
   }, [refetch]);
-  return { localRate: data ?? null, refreshRate };
+  return { currency, localRate: data ?? null, rateAt: dataUpdatedAt, refreshRate };
+}
+
+/**
+ * Harga 1 SOL dalam USD (null selama belum dimuat), untuk nilai lokal saldo SOL di Profile. Lewat jalur harga
+ * USD yang sama dengan halaman Assets; nilai lokalnya tinggal dikali kurs `useLocalRate`.
+ */
+export function useSolPrice() {
+  const { data, refetch } = useQuery({
+    queryKey: ['coingecko', 'sol-price'],
+    queryFn: async () => (await coinMarkets(['solana'])).get('solana')?.priceUsd ?? null,
+    staleTime: RATE_FRESH_MS,
+  });
+  const refreshSolPrice = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
+  return { solPrice: data ?? null, refreshSolPrice };
 }
 
 export type LiquidityCheck = {

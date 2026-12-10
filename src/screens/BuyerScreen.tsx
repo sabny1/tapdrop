@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Keyboard, Linking, Pressable, ScrollView, Text, TextInput, Vibration, View } from 'react-native';
 import { router, useFocusEffect, useNavigation } from 'expo-router';
+import { QrScanner } from '../components/QrScanner';
 import { TabFooter, useScrollTopOn } from '../components/TabScreen';
 import { TokenLogo } from '../components/TokenLogo';
-import { CLUSTER, LOCAL_CURRENCY, SWAP_ENABLED, USDC_MINT } from '../config';
+import { CLUSTER, SWAP_ENABLED, USDC_MINT } from '../config';
 import { EMPTY_WALLET } from '../networkText';
 import { useLocalRate } from '../coingecko';
+import { localMoney } from '../money';
 import { friendlyError, requoteFailedMessage } from '../errors';
 import { useRecordPayment } from '../historyNotes';
 import { cancelNfc, holdReaderMode, isNfcCancelled, readUriFromTag } from '../nfc';
@@ -45,7 +47,7 @@ import {
   styles,
 } from '../ui';
 
-type Step = 'home' | 'scanning' | 'review' | 'sending' | 'done';
+type Step = 'home' | 'scanning' | 'qr' | 'review' | 'sending' | 'done';
 
 const TOKEN_COLORS = ['#2B2B31', '#5B3FBF', '#1F5FA8', '#B86B12', '#1E7F46'];
 const PAYS_SELF = 'This sticker pays your own wallet, so no money would move. Use a different wallet to pay it.';
@@ -72,7 +74,7 @@ export function BuyerScreen() {
   const [selected, setSelected] = useState<WalletToken | null>(null);
   const [plan, setPlan] = useState<PaymentPlan | null>(null);
   const [signature, setSignature] = useState<string | null>(null);
-  const { localRate, refreshRate } = useLocalRate();
+  const { currency, localRate, refreshRate } = useLocalRate();
 
   useEffect(() => cancelNfc, []);
   // Selama tab Pay terbuka HP ini tetap di reader mode NFC, juga sesudah stiker / HP merchant
@@ -95,8 +97,7 @@ export function BuyerScreen() {
   const paysSelf = !!request && !!wallet && request.recipient.equals(wallet);
   // Penerima di layar sukses dan di notifikasinya: nama toko dari tagihan, atau alamatnya kalau tanpa nama.
   const payee = request ? (request.label ?? shortAddress(request.recipient.toBase58())) : 'merchant';
-  const toLocal = (v: number) =>
-    localRate ? `≈ ${(v * localRate).toFixed(2)} ${LOCAL_CURRENCY.toUpperCase()}` : null;
+  const toLocal = (v: number) => (localRate ? localMoney(v, localRate, currency) : null);
 
   // Naik setiap pembayaran dimulai atau dibatalkan; pay() yang sudah tidak berlaku berhenti diam-diam.
   const payRun = useRef(0);
@@ -162,11 +163,12 @@ export function BuyerScreen() {
     }, [reset]),
   );
 
-  // Pindah tab saat sedang scan: matikan NFC dan kembali ke beranda (konfirmasi tetap disimpan).
+  // Pindah tab saat sedang scan: matikan NFC / kamera dan kembali ke beranda (konfirmasi tetap disimpan).
   const navigation = useNavigation();
   useEffect(
     () =>
       navigation.addListener('blur', () => {
+        if (stepRef.current === 'qr') setStep('home');
         if (stepRef.current !== 'scanning') return;
         scanRun.current++;
         // Hanya sesi baca milik tab ini: stiker yang baru mulai ditulis di tab Receive tidak ikut batal.
@@ -221,6 +223,25 @@ export function BuyerScreen() {
       setStep('home');
       // Batal bukan kegagalan: cukup kembali ke beranda tanpa pesan error.
       if (!isNfcCancelled(e)) setError(friendlyError(e));
+    }
+  }
+
+  // Jalur kedua di samping tap NFC: baca QR tagihan dengan kamera.
+  function openQr() {
+    scanRun.current++; // hasil scan NFC yang masih jalan diabaikan
+    cancelNfc('read');
+    setError(null);
+    setShowTestInput(false); // lihat acceptLink
+    setStep('qr');
+  }
+
+  function onQr(data: string) {
+    try {
+      acceptLink(data);
+      Vibration.vibrate(40);
+    } catch (e: any) {
+      setStep('home');
+      setError(friendlyError(e));
     }
   }
 
@@ -518,6 +539,33 @@ export function BuyerScreen() {
     );
   }
 
+  /* ---------------- Scan QR ---------------- */
+  if (step === 'qr') {
+    return (
+      <View style={styles.screen}>
+        <View style={{ flex: 1, justifyContent: 'center', gap: 16 }}>
+          <Text style={[styles.hero, { textAlign: 'center' }]}>Scan to pay</Text>
+          <QrScanner
+            onScanned={onQr}
+            onError={(message) => {
+              setStep('home');
+              setError(message);
+            }}
+          />
+          <Text style={[styles.subtitle, { textAlign: 'center' }]}>
+            Point the camera at the code on the merchant’s phone
+          </Text>
+        </View>
+        <TabFooter>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button title="Cancel" variant="ghost" style={{ flex: 1 }} onPress={() => setStep('home')} />
+            <Button title="Tap to pay instead" variant="secondary" style={{ flex: 1 }} onPress={scan} />
+          </View>
+        </TabFooter>
+      </View>
+    );
+  }
+
   /* ---------------- Sedang scan NFC ---------------- */
   if (step === 'scanning') {
     return (
@@ -531,15 +579,19 @@ export function BuyerScreen() {
           />
         </View>
         <TabFooter>
-          <Button
-            title="Cancel"
-            variant="secondary"
-            onPress={() => {
-              scanRun.current++;
-              cancelNfc();
-              setStep('home');
-            }}
-          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button
+              title="Cancel"
+              variant="ghost"
+              style={{ flex: 1 }}
+              onPress={() => {
+                scanRun.current++;
+                cancelNfc();
+                setStep('home');
+              }}
+            />
+            <Button title="Scan QR instead" variant="secondary" style={{ flex: 1 }} onPress={openQr} />
+          </View>
         </TabFooter>
       </View>
     );
@@ -577,6 +629,8 @@ export function BuyerScreen() {
           icon="coins"
           title="Other tokens"
           value={loading ? '…' : `${otherTokens.length} token${otherTokens.length === 1 ? '' : 's'}`}
+          chevron
+          onPress={() => router.push('/assets')}
         />
         <ListRow
           icon="link"
@@ -620,7 +674,10 @@ export function BuyerScreen() {
         ) : loadedTokens?.length === 0 ? (
           <Notice message={EMPTY_WALLET} />
         ) : null}
-        <Button title="Tap to pay" onPress={scan} />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Button title="Tap to pay" style={{ flex: 3 }} onPress={scan} />
+          <Button title="Scan QR" variant="secondary" style={{ flex: 2 }} onPress={openQr} />
+        </View>
       </TabFooter>
     </View>
   );

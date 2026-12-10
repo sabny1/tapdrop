@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { CLUSTER, LOCAL_CURRENCY } from '../config';
+import { CLUSTER } from '../config';
 import { RANGE_MS, useLocalRate, type ChartRange, type PricePoint } from '../coingecko';
 import { PriceChart } from '../components/PriceChart';
 import { PushedScreen } from '../components/PushedScreen';
@@ -17,6 +17,7 @@ import {
   usePortfolio,
   type Asset,
 } from '../portfolio';
+import { MASKED, useHideBalance } from '../profile';
 import { useSession } from '../session';
 import {
   Button,
@@ -185,7 +186,8 @@ export function AssetDetailScreen({ id }: { id: string }) {
   const owner = session?.publicKey.toBase58() ?? null;
   const portfolio = usePortfolio(owner);
   const asset = findAsset(portfolio.data, id);
-  const { localRate, refreshRate } = useLocalRate();
+  const { currency, localRate, refreshRate } = useLocalRate();
+  const { hidden } = useHideBalance();
   const [scrubbed, setScrubbed] = useState<{ point: PricePoint; range: ChartRange } | null>(null);
   const onScrub = useCallback(
     (point: PricePoint | null, range: ChartRange) => setScrubbed(point ? { point, range } : null),
@@ -289,10 +291,13 @@ export function AssetDetailScreen({ id }: { id: string }) {
 
       <Card glow={false} style={{ gap: 10 }}>
         <Text style={styles.label}>{CLUSTER === 'mainnet' ? 'Your balance' : 'Your balance on mainnet'}</Text>
-        <Row label="Amount" value={`${tokenAmount(asset.amount)} ${asset.symbol}`} strong />
-        <Row label="Value" value={asset.valueUsd !== null ? usd(asset.valueUsd) : '—'} strong />
+        <Row label="Amount" value={`${hidden ? MASKED : tokenAmount(asset.amount)} ${asset.symbol}`} strong />
+        <Row label="Value" value={asset.valueUsd === null ? '—' : hidden ? MASKED : usd(asset.valueUsd)} strong />
         {asset.valueUsd !== null && localRate ? (
-          <Row label={LOCAL_CURRENCY.toUpperCase()} value={localMoney(asset.valueUsd, localRate, LOCAL_CURRENCY)} />
+          <Row
+            label={currency.toUpperCase()}
+            value={hidden ? MASKED : localMoney(asset.valueUsd, localRate, currency)}
+          />
         ) : null}
       </Card>
 

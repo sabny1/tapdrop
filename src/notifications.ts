@@ -36,8 +36,8 @@ setNotificationHandler({
 
 /**
  * Dialog izin di sesi aplikasi ini (jawabannya: diizinkan atau tidak), null kalau belum ditanya. Dialognya
- * muncul paling banyak sekali per sesi, saat pembayaran pertama berhasil. Pembayaran lain yang berhasil
- * selagi dialog masih terbuka (satu HP menjalankan Pay dan Receive) menunggu jawaban yang sama.
+ * muncul paling banyak sekali per sesi: di akhir pengenalan, atau saat pembayaran pertama berhasil.
+ * Pemanggil lain selagi dialog masih terbuka (satu HP menjalankan Pay dan Receive) menunggu jawaban yang sama.
  */
 let prompt: Promise<boolean> | null = null;
 
@@ -51,6 +51,27 @@ async function allowed(): Promise<boolean> {
     () => false,
   );
   return prompt;
+}
+
+/** Android 13+: dialog izin notifikasi baru bisa muncul setelah aplikasi punya kanal. */
+async function ensureChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  await setNotificationChannelAsync(CHANNEL_ID, {
+    name: 'Payments',
+    description: 'A notice when a payment you send or receive goes through.',
+    importance: AndroidImportance.HIGH,
+    enableVibrate: false,
+  });
+}
+
+/** Minta izin notifikasi lebih awal (lihat permissions.ts). Tidak pernah melempar error. */
+export async function askNotificationPermission(): Promise<void> {
+  try {
+    await ensureChannel();
+    await allowed();
+  } catch {
+    // Diminta lagi saat pembayaran pertama berhasil.
+  }
 }
 
 function content(notice: PaymentNotice): { title: string; body: string } {
@@ -75,15 +96,7 @@ function content(notice: PaymentNotice): { title: string; body: string } {
  */
 export async function notifyPayment(notice: PaymentNotice): Promise<void> {
   try {
-    // Android 13+: dialog izin notifikasi baru bisa muncul setelah aplikasi punya kanal.
-    if (Platform.OS === 'android') {
-      await setNotificationChannelAsync(CHANNEL_ID, {
-        name: 'Payments',
-        description: 'A notice when a payment you send or receive goes through.',
-        importance: AndroidImportance.HIGH,
-        enableVibrate: false,
-      });
-    }
+    await ensureChannel();
     if (!(await allowed())) return;
     await scheduleNotificationAsync({
       // Satu notifikasi per pembayaran per sisi: panggilan kedua menggantikan yang pertama.

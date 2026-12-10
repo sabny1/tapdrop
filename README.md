@@ -41,8 +41,8 @@ Solana Pay · Mobile Wallet Adapter · Seeker Connect · NFC card emulation · C
 
 Paying with crypto at a counter is still clumsy. The shop needs a QR stand or a terminal, the buyer has to hold the exact token the shop asks for, and nobody knows what 2.5 USDC is in local money. Tapdrop turns it into a tap between two phones.
 
-- **The merchant's phone is the terminal.** On **Receive**, type an amount, add an optional note and tap **Charge**. The phone now answers NFC like a payment tag: no card reader, no QR stand. An NFC sticker works too, with a fixed amount or without one.
-- **The buyer approves once.** On **Pay**, tap **Tap to pay** and hold the phones back to back. Tapdrop shows the price in USDC and in local money, the buyer picks what to pay with and approves one transaction in their wallet. On mainnet that can be SOL, SKR, JUP, BONK or any other liquid SPL token: once CoinGecko confirms the token is liquid, the same transaction swaps it into exactly the USDC the merchant asked for.
+- **The merchant's phone is the terminal.** On **Receive**, type a price in USDC or in the local currency (tap the unit to switch; CoinGecko's rate turns it into the USDC to charge), add an optional note and tap **Charge**. The phone now answers NFC like a payment tag: no card reader needed. The same charge is also on screen as a QR code, for a phone that won't connect or a wallet that scans Solana Pay. An NFC sticker works too, with a fixed amount or without one.
+- **The buyer approves once.** On **Pay**, tap **Tap to pay** and hold the phones back to back, or tap **Scan QR**. Tapdrop shows the price in USDC and in local money, the buyer picks what to pay with and approves one transaction in their wallet. On mainnet that can be SOL, SKR, JUP, BONK or any other liquid SPL token: once CoinGecko confirms the token is liquid, the same transaction swaps it into exactly the USDC the merchant asked for.
 - **Settled in seconds, in USDC.** The merchant's screen flips to **Payment received** as soon as the transfer is confirmed on-chain. Both phones get a notification and a receipt in **History**.
 - **Around it:** a History tab with receipts, an Assets page with live CoinGecko prices and charts, and a 1% merchant fee collected inside the same transaction (see [Business model](#business-model)).
 
@@ -79,7 +79,7 @@ flowchart LR
 
 ### What you need
 
-- **An Android phone with Android 7.0 or newer** and a 64-bit ARM chip (`arm64-v8a`), like Seeker and nearly every phone from recent years. NFC is needed for the tap. Without NFC, or on an emulator, you can still pay a pasted link ([one phone or an emulator](#one-phone-or-an-emulator)).
+- **An Android phone with Android 7.0 or newer** and a 64-bit ARM chip (`arm64-v8a`), like Seeker and nearly every phone from recent years. NFC is needed for the tap. Without NFC you can still **Scan QR**; on an emulator, pay a pasted link ([one phone or an emulator](#one-phone-or-an-emulator)).
 - **A Mobile Wallet Adapter wallet on mainnet:** on a Seeker, Seed Vault Wallet (Tapdrop opens it directly); on other phones, Phantom or Solflare.
 - **A little real money** on the buyer's wallet: about 0.01 SOL for the network fee and any token-account rent, plus the price in USDC, or in SOL, SKR or another liquid SPL token. The merchant's wallet needs nothing.
 
@@ -118,7 +118,7 @@ Both phones need the APK and a connected wallet.
 
 Both payments then appear in **History**. Tap one for its receipt and **View on Solana Explorer ↗**.
 
-The merchant phone needs NFC card emulation (HCE), which most Android phones with NFC have. Without it, **Receive** offers **Write invoice to NFC sticker** instead: use an NTAG215 or NTAG216 sticker, because a Tapdrop link (about 250 to 325 bytes) doesn't fit on an NTAG213 (144 bytes).
+The merchant phone needs NFC card emulation (HCE), which most Android phones with NFC have. Without it, **Charge** shows the QR code only, and **Write to sticker** still works: use an NTAG215 or NTAG216 sticker, because a Tapdrop link (about 250 to 325 bytes) doesn't fit on an NTAG213 (144 bytes).
 
 ### One phone or an emulator
 
@@ -134,6 +134,7 @@ To make your own charge on one phone with NFC: a wallet can't pay itself, so on 
 
 ### If the tap doesn't connect
 
+- Skip the tap: **Scan QR** on **Pay** reads the code on the merchant's screen.
 - Tap **Tap to pay** on the buyer's phone before the phones touch. Tapdrop only reads while it is scanning.
 - Keep the merchant's charge on screen with Tapdrop open. The phone stops answering when Tapdrop goes to the background.
 - Hold the phones back to back for a second, both unlocked and with NFC on. NFC antennas sit in different places, so slide the phones a little.
@@ -415,6 +416,8 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 | `src/portfolio.ts` | Assets page: mainnet holdings, price source per coin, totals, charts |
 | `src/history.ts`, `src/historyNotes.ts` | History read from the chain, and store names and notes saved on the phone |
 | `src/nfc.ts` | NFC reader mode on Pay, and sticker writing |
+| `src/components/QrScanner.tsx`, `src/components/QrCode.tsx` | The camera scanner on Pay and the QR code on Receive |
+| `src/currency.ts` | The local currency picked in Profile |
 | `src/notifications.ts` | Local payment notifications |
 | `src/config.ts` | Network, USDC mints, RPC, proxy, fee wallet, swap limits |
 | `src/errors.ts`, `src/money.ts` | Friendly error messages; money and local-currency formatting |
@@ -435,15 +438,14 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 - Static stickers, which have no amount, aren't watched. Those payments only appear in History.
 - Once the wallet is open, the payment can't be cancelled from Tapdrop; reject it in the wallet.
 - Tapdrop pays Solana Pay **transfer requests** in USDC only. The `memo` parameter of other apps' links is ignored.
-- There is no QR code yet, and the merchant's phone needs NFC turned on to start a charge. A buyer without NFC can pay the link the merchant sends with **Share / copy link**: on **Pay**, open **No sticker yet?** and paste it.
+- The first time you connect a wallet, three short slides introduce the app and you set your name and local currency (both editable later in **Profile**). Tapdrop then asks for the camera (**Scan QR**) and for notifications (payment alerts). You can say no: **Scan QR** asks again when you open it, and tapping needs neither. The camera only reads the code; nothing is recorded.
 - Token-2022 tokens can't be used to pay, although the Assets page shows them.
-- The local currency is fixed per build (SGD in the APK).
+- A price typed in local currency is converted once, when the charge is made: the buyer is charged that USDC amount, even if the rate moves afterwards. The local currency is chosen in **Profile** (SGD by default).
 - On mainnet, a very long Jupiter route can exceed Solana's transaction size limit; Tapdrop doesn't cap the route size yet.
 
 **Next:**
 
 - A dApp Store release, with its own package name and signing key.
-- A QR fallback.
 - Watching payments in the background.
 - Seeker Genesis Token perks.
 

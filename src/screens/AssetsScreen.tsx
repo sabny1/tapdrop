@@ -1,12 +1,13 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { CLUSTER, LOCAL_CURRENCY } from '../config';
+import { CLUSTER } from '../config';
 import { useLocalRate } from '../coingecko';
 import { PushedScreen } from '../components/PushedScreen';
 import { TokenLogo } from '../components/TokenLogo';
-import { compactUsd, localMoney, pct, signedUsd, tokenAmount, usd } from '../money';
+import { compactUsd, localMoney, pct, signedLocal, signedUsd, tokenAmount, usd } from '../money';
 import { MAX_PRICED, MIN_LIQUIDITY_USD, usePortfolio, type Asset } from '../portfolio';
+import { MASKED, useHideBalance } from '../profile';
 import { useSession } from '../session';
 import { Button, Card, CoinGeckoCredit, ErrorBanner, Pill, SectionLabel, colors, styles, trendColor } from '../ui';
 
@@ -15,15 +16,17 @@ function openAsset(asset: Asset) {
 }
 
 /** Satu koin di daftar: logo, nama, jumlah, nilai, dan perubahan 24 jam. */
-function AssetRow({ asset }: { asset: Asset }) {
-  const value = asset.valueUsd !== null ? usd(asset.valueUsd) : asset.checked ? 'No price' : 'Not checked';
+function AssetRow({ asset, hidden }: { asset: Asset; hidden: boolean }) {
+  const value =
+    asset.valueUsd !== null ? (hidden ? MASKED : usd(asset.valueUsd)) : asset.checked ? 'No price' : 'Not checked';
+  const amount = `${hidden ? MASKED : tokenAmount(asset.amount)} ${asset.symbol}`;
   // Nilai yang tidak ikut dijumlahkan di total (harga DEX saja, atau tanpa harga) ditampilkan redup.
   const counted = asset.source === 'market' && asset.valueUsd !== null;
   return (
     <Pressable
       onPress={() => openAsset(asset)}
       accessibilityRole="button"
-      accessibilityLabel={`${asset.name}, ${tokenAmount(asset.amount)} ${asset.symbol}, ${value}`}
+      accessibilityLabel={hidden ? `${asset.name}, balance hidden` : `${asset.name}, ${amount}, ${value}`}
       style={({ pressed }) => [s.row, pressed && { backgroundColor: colors.pressed }]}
     >
       <TokenLogo uri={asset.logo} symbol={asset.symbol} size={40} />
@@ -32,7 +35,7 @@ function AssetRow({ asset }: { asset: Asset }) {
           {asset.name}
         </Text>
         <Text style={s.rowSub} numberOfLines={1}>
-          {tokenAmount(asset.amount)} {asset.symbol}
+          {amount}
         </Text>
       </View>
       <View style={s.rowEnd}>
@@ -52,7 +55,8 @@ export function AssetsScreen() {
   const { session } = useSession();
   const owner = session?.publicKey.toBase58() ?? null;
   const { data, error, refetch } = usePortfolio(owner);
-  const { localRate, refreshRate } = useLocalRate();
+  const { currency, localRate, refreshRate } = useLocalRate();
+  const { hidden, toggle } = useHideBalance();
   // null: belum pernah dibuka/ditutup pengguna (lihat othersOpen).
   const [showOthers, setShowOthers] = useState<boolean | null>(null);
   const [showUnchecked, setShowUnchecked] = useState(false);
@@ -94,19 +98,38 @@ export function AssetsScreen() {
         <ErrorBanner message={error ? `Couldn’t refresh. ${error.message}` : null} />
         <Card style={s.total}>
           {/* Total yang tidak lengkap (atau tidak ada) jangan tampil seolah lengkap, atau seolah $0. */}
-          <Text style={styles.label}>{incomplete && counted ? 'Total value (incomplete)' : 'Total value'}</Text>
+          <View style={s.totalHead}>
+            <Text style={styles.label}>{incomplete && counted ? 'Total value (incomplete)' : 'Total value'}</Text>
+            <Pressable
+              onPress={toggle}
+              hitSlop={14}
+              accessibilityRole="button"
+              accessibilityLabel={hidden ? 'Show balances' : 'Hide balances'}
+            >
+              <Text style={s.toggle}>{hidden ? 'Show' : 'Hide'}</Text>
+            </Pressable>
+          </View>
           <Text style={s.totalValue} numberOfLines={1} adjustsFontSizeToFit>
-            {incomplete && !counted ? '—' : usd(totalUsd)}
+            {incomplete && !counted ? '—' : hidden ? MASKED : usd(totalUsd)}
           </Text>
-          {change24hUsd !== null ? (
+          {/* Saldo tersembunyi: persentasenya tetap tampil, nominalnya tidak. */}
+          {change24hUsd !== null && !(hidden && changePct === null) ? (
             <Text style={[s.totalChange, { color: trendColor(changePct) }]}>
-              {signedUsd(change24hUsd)}
-              {changePct !== null ? ` (${pct(changePct)})` : ''}
+              {hidden ? pct(changePct!) : signedUsd(change24hUsd)}
+              {!hidden && changePct !== null ? ` (${pct(changePct)})` : ''}
               <Text style={s.totalChangeLabel}> · 24h</Text>
             </Text>
           ) : null}
-          {localRate && totalUsd > 0 ? (
-            <Text style={styles.label}>{localMoney(totalUsd, localRate, LOCAL_CURRENCY)}</Text>
+          {!hidden && localRate && totalUsd > 0 ? (
+            <Text style={styles.label}>
+              {localMoney(totalUsd, localRate, currency)}
+              {change24hUsd !== null ? (
+                <Text style={{ color: trendColor(changePct) }}>
+                  {' '}
+                  ({signedLocal(change24hUsd, localRate, currency)})
+                </Text>
+              ) : null}
+            </Text>
           ) : null}
         </Card>
 
@@ -129,7 +152,7 @@ export function AssetsScreen() {
         ) : listed.length > 0 ? (
           <Card style={s.list}>
             {listed.map((a) => (
-              <AssetRow key={a.id} asset={a} />
+              <AssetRow key={a.id} asset={a} hidden={hidden} />
             ))}
           </Card>
         ) : (
@@ -180,7 +203,7 @@ export function AssetsScreen() {
             {othersOpen ? (
               <Card glow={false} style={s.list}>
                 {others.map((a) => (
-                  <AssetRow key={a.id} asset={a} />
+                  <AssetRow key={a.id} asset={a} hidden={hidden} />
                 ))}
               </Card>
             ) : null}
@@ -215,7 +238,7 @@ export function AssetsScreen() {
             {showUnchecked ? (
               <Card glow={false} style={s.list}>
                 {unchecked.map((a) => (
-                  <AssetRow key={a.id} asset={a} />
+                  <AssetRow key={a.id} asset={a} hidden={hidden} />
                 ))}
               </Card>
             ) : null}
@@ -241,6 +264,7 @@ export function AssetsScreen() {
 const s = StyleSheet.create({
   loading: { alignItems: 'center', gap: 12, paddingVertical: 28 },
   total: { gap: 6, marginTop: 4 },
+  totalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   totalValue: { color: colors.text, fontSize: 40, fontWeight: '700', letterSpacing: -1.2 },
   totalChange: { fontSize: 15, fontWeight: '600' },
   totalChangeLabel: { color: colors.muted, fontWeight: '500' },

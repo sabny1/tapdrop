@@ -39,9 +39,10 @@ function chargedBeforeFee(entry: HistoryEntry): string | null {
 }
 
 /** Isi struk satu transaksi yang ditemukan. */
-function Receipt({ entry, note, localRate }: { entry: HistoryEntry; note?: PaymentNote; localRate: number | null }) {
+function Receipt(props: { entry: HistoryEntry; note?: PaymentNote; localRate: number | null; currency: string }) {
+  const { entry, note, localRate, currency } = props;
   const sign = entry.failed ? '' : entry.direction === 'in' ? '+' : MINUS;
-  const local = localText(entry, localRate);
+  const local = localText(entry, localRate, currency);
   const wallet = entry.counterparty ? shortAddress(entry.counterparty) : 'Unknown';
   const charged = chargedBeforeFee(entry);
   return (
@@ -98,7 +99,7 @@ export function HistoryDetailScreen({ signature }: { signature: string }) {
   const owner = session?.publicKey ?? null;
   const tx = useHistoryEntry(owner, signature);
   const notes = useHistoryNotes();
-  const { localRate, refreshRate } = useLocalRate();
+  const { currency, localRate, refreshRate } = useLocalRate();
   const { refetch } = tx;
 
   // Tarik ke bawah: muat ulang transaksinya (mis. belum ketemu karena baru terkonfirmasi) dan kurs.
@@ -108,7 +109,7 @@ export function HistoryDetailScreen({ signature }: { signature: string }) {
 
   let body: React.ReactNode;
   if (tx.data) {
-    body = <Receipt entry={tx.data} note={notes[signature]} localRate={localRate} />;
+    body = <Receipt entry={tx.data} note={notes[signature]} localRate={localRate} currency={currency} />;
   } else if (tx.data === null) {
     body = (
       <Card glow={false} style={{ gap: 6 }}>

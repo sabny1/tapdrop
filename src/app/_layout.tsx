@@ -7,6 +7,7 @@ import { AppProviders } from '../components/app-providers';
 import { ContentHiddenContext, EffectClockProvider } from '../effects/EffectClock';
 import { IntroSplash } from '../IntroSplash';
 import { IntroHoldsLogoContext, IntroStageContext, type IntroStage } from '../introStage';
+import { useOnboarding } from '../profile';
 import { useSession } from '../session';
 import { Backdrop, colors } from '../ui';
 
@@ -50,6 +51,9 @@ export default function RootLayout() {
 
 function RootNavigator() {
   const { status } = useSession();
+  const { done: onboarded } = useOnboarding();
+  // Sesi tersimpan dan penanda pengenalan sudah terbaca: layar pertama bisa ditentukan.
+  const ready = status !== 'restoring' && onboarded !== undefined;
   // Status terbaru untuk leaveIntro (dibaca saat intro pergi, bukan saat render).
   const statusRef = useRef(status);
   useEffect(() => {
@@ -102,7 +106,9 @@ function RootNavigator() {
             <ContentHiddenContext.Provider value={introHidden}>
               {/* Navigator dipasang setelah sesi tersimpan terbaca (masih tertutup intro), supaya
                   layar pertama langsung benar: login atau tab app. */}
-              {status !== 'restoring' && <AppStack signedIn={status === 'signedIn'} />}
+              {ready && (
+                <AppStack target={status !== 'signedIn' ? 'login' : onboarded ? 'app' : 'onboarding'} />
+              )}
             </ContentHiddenContext.Provider>
           </IntroHoldsLogoContext.Provider>
         </IntroStageContext.Provider>
@@ -113,7 +119,7 @@ function RootNavigator() {
         <IntroSplash
           leaving={stage === 'leaving'}
           holdLogo={holdLogo}
-          canStart={backdropShown && status !== 'restoring'}
+          canStart={backdropShown && ready}
           ringGrow={ringGrow}
           onLeave={leaveIntro}
           onDone={endIntro}
@@ -123,36 +129,41 @@ function RootNavigator() {
   );
 }
 
+type Target = 'login' | 'onboarding' | 'app';
+
 /**
- * Layar login atau tab app (Stack.Protected). Saat login/logout, layar lama memudar dulu, baru
+ * Layar login, pengenalan, atau tab app (Stack.Protected). Saat berganti, layar lama memudar dulu, baru
  * penjaganya ditukar, lalu layar baru muncul. Kalau penjaga langsung mengikuti sesi, layar lama
  * hilang seketika: expo-router mengosongkannya sebelum animasi native sempat berjalan.
  */
-function AppStack({ signedIn }: { signedIn: boolean }) {
-  // Status yang sedang ditampilkan; menyusul `signedIn` setelah layar lama selesai memudar.
-  const [shown, setShown] = useState(signedIn);
+function AppStack({ target }: { target: Target }) {
+  // Layar yang sedang ditampilkan; menyusul `target` setelah layar lama selesai memudar.
+  const [shown, setShown] = useState(target);
   const opacity = useSharedValue(1);
 
   useEffect(() => {
-    if (shown === signedIn) {
+    if (shown === target) {
       opacity.set(withTiming(1, { duration: SWAP_IN_MS, easing: Easing.out(Easing.quad) }));
       return;
     }
     opacity.set(withTiming(0, { duration: SWAP_OUT_MS, easing: Easing.out(Easing.quad) }));
-    const timer = setTimeout(() => setShown(signedIn), SWAP_OUT_MS);
+    const timer = setTimeout(() => setShown(target), SWAP_OUT_MS);
     return () => clearTimeout(timer);
-  }, [signedIn, shown, opacity]);
+  }, [target, shown, opacity]);
 
   const fade = useAnimatedStyle(() => ({ opacity: opacity.get() }));
 
   return (
     // Selama berganti, layar lama tidak bisa disentuh (mis. tombol login yang sudah aktif lagi).
-    <Animated.View style={[s.fill, fade]} pointerEvents={shown === signedIn ? 'auto' : 'none'}>
+    <Animated.View style={[s.fill, fade]} pointerEvents={shown === target ? 'auto' : 'none'}>
       <Stack screenOptions={SCREEN_OPTIONS}>
-        <Stack.Protected guard={!shown}>
+        <Stack.Protected guard={shown === 'login'}>
           <Stack.Screen name="login" />
         </Stack.Protected>
-        <Stack.Protected guard={shown}>
+        <Stack.Protected guard={shown === 'onboarding'}>
+          <Stack.Screen name="onboarding" />
+        </Stack.Protected>
+        <Stack.Protected guard={shown === 'app'}>
           <Stack.Screen name="(tabs)" />
           {/* Satu salinan per halaman (Assets, satu koin, atau satu struk): ketukan ganda tidak membuka dua kali. */}
           <Stack.Screen name="assets/index" options={PUSHED_OPTIONS} dangerouslySingular />

@@ -523,7 +523,7 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'];
 export function applyKey(current: string, key: string, decimals = 6): string {
   if (key === '⌫') return current.slice(0, -1);
   if (key === '.') {
-    if (current.includes('.')) return current;
+    if (decimals === 0 || current.includes('.')) return current;
     return current === '' ? '0.' : current + '.';
   }
   if (current === '0') return key;

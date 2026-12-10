@@ -115,11 +115,9 @@ async function closeLeftover(leftover: TagRequest): Promise<void> {
 type SessionOptions = NonNullable<Parameters<typeof NfcManager.requestTechnology>[1]>;
 const READER_MODE: SessionOptions = {
   isReaderModeEnabled: true,
-  readerModeFlags:
-    NfcAdapter.FLAG_READER_NFC_A |
-    NfcAdapter.FLAG_READER_NFC_B |
-    NfcAdapter.FLAG_READER_NFC_F |
-    NfcAdapter.FLAG_READER_NFC_V,
+  // Hanya A dan B: HP merchant (HCE Type 4) dan stiker NTAG hanya NFC-A (kartu Type 4 kadang B). F (FeliCa)
+  // dan V (ISO15693) tidak dipakai, dan tiap teknologi tambahan memperpanjang satu putaran deteksi.
+  readerModeFlags: NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B,
 };
 
 /** Setelah kembali ke app, NFC dicek tiap RECHECK_MS, paling banyak RECHECK_TRIES kali (±5 detik). */

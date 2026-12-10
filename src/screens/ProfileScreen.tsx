@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { Linking, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import { CLUSTER, LOCAL_CURRENCY, USDC_MINT, WSOL_MINT } from '../config';
+import { CLUSTER, USDC_MINT, WSOL_MINT } from '../config';
+import { CURRENCIES, useCurrency } from '../currency';
+import { localMoney } from '../money';
+import { useNameField } from '../profile';
 import { NETWORK_NOTE } from '../networkText';
-import { useLocalRate } from '../coingecko';
+import { useLocalRate, useSolPrice } from '../coingecko';
 import { confirm } from '../haptics';
 import { usePullToRefresh } from '../pullToRefresh';
 import { useSession } from '../session';
@@ -12,6 +15,7 @@ import {
   Avatar,
   Button,
   Card,
+  Chip,
   CoinGeckoCredit,
   ErrorBanner,
   ListRow,
@@ -44,6 +48,10 @@ export function ProfileScreen() {
   const [openedWith] = useState(liveSession);
   const session = liveSession ?? openedWith;
   const { localRate, refreshRate } = useLocalRate();
+  const { solPrice, refreshSolPrice } = useSolPrice();
+  const { currency, setCurrency } = useCurrency();
+  const [pickingCurrency, setPickingCurrency] = useState(false);
+  const nameField = useNameField();
   const [copied, setCopied] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -57,8 +65,8 @@ export function ProfileScreen() {
 
   // Tarik ke bawah: muat ulang saldo dan kurs.
   const refresh = useCallback(async () => {
-    await Promise.all([refreshRate(), refreshBalances()]);
-  }, [refreshRate, refreshBalances]);
+    await Promise.all([refreshRate(), refreshSolPrice(), refreshBalances()]);
+  }, [refreshRate, refreshSolPrice, refreshBalances]);
   usePullToRefresh(refresh);
 
   if (!session) return null;
@@ -99,14 +107,29 @@ export function ProfileScreen() {
     <View style={styles.screen}>
       <Card style={{ gap: 16, marginTop: 6 }}>
         <View style={s.identity}>
-          <Avatar label={address} size={56} color={addressColor(address)} />
+          <Avatar label={nameField.name || address} size={56} color={addressColor(address)} />
           <View style={{ flex: 1, gap: 8 }}>
-            <Text style={styles.title}>{shortAddress(address)}</Text>
+            <Text style={styles.title}>{nameField.name || shortAddress(address)}</Text>
             <View style={s.pills}>
               <Pill label={CLUSTER} tone="positive" />
               {IS_SEEKER ? <Pill label="Seeker" tone="purple" /> : null}
             </View>
           </View>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={styles.label}>Name or store name</Text>
+          <TextInput
+            style={styles.input}
+            value={nameField.draft}
+            onChangeText={nameField.setDraft}
+            onEndEditing={nameField.save}
+            maxLength={40}
+            placeholder="Add your name"
+            placeholderTextColor={colors.faint}
+            accessibilityLabel="Name or store name"
+            returnKeyType="done"
+          />
         </View>
 
         <View style={[styles.input, { gap: 6 }]}>
@@ -139,14 +162,18 @@ export function ProfileScreen() {
           icon="usdc"
           logo={<TokenLogo uri={null} symbol="USDC" size={38} />}
           title="USDC"
-          subtitle={localRate ? `≈ ${(usdc * localRate).toFixed(2)} ${LOCAL_CURRENCY.toUpperCase()}` : 'Stablecoin'}
+          subtitle={localRate ? localMoney(usdc, localRate, currency) : 'Stablecoin'}
           value={loading ? '…' : fmt(usdc)}
         />
         <ListRow
           icon="coins"
           logo={<TokenLogo uri={null} symbol="SOL" size={38} />}
           title="SOL"
-          subtitle="Pays network fees"
+          subtitle={
+            localRate && solPrice
+              ? `${localMoney(sol * solPrice, localRate, currency)} · pays network fees`
+              : 'Pays network fees'
+          }
           value={loading ? '…' : fmt(sol, 4)}
         />
         {others.map((t, i) => (
@@ -177,10 +204,37 @@ export function ProfileScreen() {
           subtitle={session.method === 'seeker' ? 'Signed in with Seeker' : 'Signed in with Mobile Wallet Adapter'}
         />
         <ListRow icon="net" title="Network" subtitle={NETWORK_NOTE} value={CLUSTER} />
+        <ListRow
+          icon="coins"
+          title="Local currency"
+          subtitle="Shown next to USDC, and for typing a price"
+          value={currency.toUpperCase()}
+          chevron
+          onPress={() => setPickingCurrency(true)}
+        />
       </Card>
 
       <View style={{ flex: 1, minHeight: 8 }} />
       <Button title="Log out" variant="danger" onPress={() => setConfirmLogout(true)} />
+
+      <Sheet visible={pickingCurrency} onClose={() => setPickingCurrency(false)}>
+        <Text style={styles.title}>Local currency</Text>
+        <Text style={styles.subtitle}>Charges are always paid in USDC. Rates come from CoinGecko.</Text>
+        <View style={s.currencies}>
+          {CURRENCIES.map((code) => (
+            <Chip
+              key={code}
+              label={code.toUpperCase()}
+              filled={code === currency}
+              onPress={() => {
+                setCurrency(code);
+                setPickingCurrency(false);
+              }}
+            />
+          ))}
+        </View>
+        <Button title="Cancel" variant="ghost" onPress={() => setPickingCurrency(false)} />
+      </Sheet>
 
       <Sheet visible={confirmLogout} onClose={() => !leaving && setConfirmLogout(false)}>
         <Text style={styles.title}>Log out of Tapdrop?</Text>
@@ -197,6 +251,7 @@ export function ProfileScreen() {
 }
 
 const s = StyleSheet.create({
+  currencies: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginVertical: 6 },
   identity: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   pills: { flexDirection: 'row', gap: 6 },
   address: { color: colors.text, fontSize: 14, lineHeight: 20 },

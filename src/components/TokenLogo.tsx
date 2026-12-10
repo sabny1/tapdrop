@@ -82,17 +82,20 @@ export function TokenLogo({
   symbol,
   size = 40,
   fallbackColor,
+  svg,
 }: {
   uri: string | null;
   symbol: string;
   size?: number;
   fallbackColor?: string;
+  /** Logo SVG yang diberikan pemakainya, didahulukan dari logo bawaan simbolnya. */
+  svg?: string;
 }) {
   const px = Math.round(size * PixelRatio.get());
   const bundled = useMemo(() => {
-    const xml = bundledLogoFor(symbol);
+    const xml = svg ?? bundledLogoFor(symbol);
     return xml ? renderSvg(xml, px) : null;
-  }, [symbol, px]);
+  }, [svg, symbol, px]);
 
   const [failed, setFailed] = useState<string | null>(null);
   // Logo SVG dari jaringan: dicoba langsung kalau URL-nya .svg, atau setelah <Image> gagal memuat.
