@@ -91,11 +91,11 @@ export const JUPITER_MAX_ACCOUNTS = 40;
 /**
  * Identitas app yang ditampilkan wallet saat meminta izin. `icon` relatif terhadap `uri`. Default:
  * repo GitHub Tapdrop, ikonnya assets/icon.png di branch main. EXPO_PUBLIC_APP_URL menggantinya
- * dengan situs sendiri (ikonnya favicon.ico di situs itu).
+ * dengan situs sendiri (ikonnya assets/img/favicon.png di situs itu).
  */
 const APP_URL = process.env.EXPO_PUBLIC_APP_URL;
 export const APP_IDENTITY = APP_URL
-  ? { name: 'Tapdrop', uri: APP_URL, icon: 'favicon.ico' }
+  ? { name: 'Tapdrop', uri: APP_URL, icon: 'assets/img/favicon.png' }
   : { name: 'Tapdrop', uri: 'https://github.com/sabny1/tapdrop/', icon: 'raw/main/assets/icon.png' };
 
 /** Nama tampilan untuk mint populer (mainnet). Mint lain ditampilkan disingkat. */

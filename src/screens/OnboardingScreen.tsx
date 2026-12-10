@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, Image, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TokenLogo } from '../components/TokenLogo';
 import { CURRENCIES, useCurrency } from '../currency';
+import { useIntroStage } from '../introStage';
 import { askPermissions } from '../permissions';
 import { JUPITER_LOGO } from '../jupiterLogo';
 import { useNameField, useOnboarding } from '../profile';
-import { BigAmount, Button, Card, Chip, TapTarget, colors, styles } from '../ui';
+import { Arrow, BigAmount, Button, Card, Chip, TapTarget, colors, styles } from '../ui';
 
 const SLIDES = [
   {
@@ -37,7 +39,7 @@ function Art({ index }: { index: number }) {
           </View>
           <TokenLogo uri={null} symbol="JUP" size={56} svg={JUPITER_LOGO} />
         </View>
-        <Text style={s.arrow}>↓</Text>
+        <Arrow down color={colors.muted} size={28} />
         <TokenLogo uri={null} symbol="USDC" size={88} />
       </View>
     );
@@ -65,6 +67,15 @@ export function OnboardingScreen() {
   const [page, setPage] = useState(0);
   const [setup, setSetup] = useState(false);
   const pager = useRef<ScrollViewInstance>(null);
+
+  // App yang dibuka lagi sebelum pengenalan selesai memutar intro di atas halaman ini. Intro tembus pandang,
+  // jadi halaman ini disembunyikan dulu dan baru muncul saat intro memudar (sama seperti tab app).
+  const stage = useIntroStage();
+  const shown = useSharedValue(0);
+  useEffect(() => {
+    if (stage !== 'intro') shown.set(withTiming(1, { duration: 700, easing: Easing.out(Easing.cubic) }));
+  }, [stage, shown]);
+  const entrance = useAnimatedStyle(() => ({ opacity: shown.get() }));
 
   // Back Android: mundur satu langkah; di slide pertama dibiarkan (keluar app).
   useEffect(() => {
@@ -100,7 +111,7 @@ export function OnboardingScreen() {
 
   if (setup) {
     return (
-      <View style={[s.fill, padding]}>
+      <Animated.View style={[s.fill, padding, entrance]}>
         <ScrollView contentContainerStyle={s.setup} keyboardShouldPersistTaps="handled">
           <Text style={styles.heroLeft}>Set up Tapdrop</Text>
           <Text style={styles.subtitle}>You can change both later in Profile.</Text>
@@ -132,12 +143,12 @@ export function OnboardingScreen() {
         <View style={s.footer}>
           <Button title="Start using Tapdrop" onPress={start} />
         </View>
-      </View>
+      </Animated.View>
     );
   }
 
   return (
-    <View style={[s.fill, padding]}>
+    <Animated.View style={[s.fill, padding, entrance]}>
       <ScrollView
         ref={pager}
         horizontal
@@ -164,7 +175,7 @@ export function OnboardingScreen() {
         <Button title={page === SLIDES.length - 1 ? 'Set up' : 'Next'} onPress={next} />
         <Button title="Skip" variant="ghost" onPress={() => setSetup(true)} />
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -174,7 +185,6 @@ const s = StyleSheet.create({
   art: { height: 300, alignItems: 'center', justifyContent: 'center' },
   tokens: { alignItems: 'center', gap: 18 },
   paying: { flexDirection: 'row', gap: 14 },
-  arrow: { color: colors.muted, fontSize: 28 },
   skr: {
     width: 56,
     height: 56,

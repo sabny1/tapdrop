@@ -4,14 +4,14 @@
 
 # Tapdrop
 
-**Tap phones to pay with crypto. The merchant always receives USDC.**
+**Tap or scan to pay with crypto. The merchant always receives USDC.**
 
-NFC tap-to-pay on Solana for Android phones and the Seeker. The merchant's phone is the payment terminal,<br/>
-the buyer approves once in their own wallet, and every amount shows what it is worth in local money.
+NFC and QR payments on Solana for Android phones and the Seeker. The merchant's phone is the payment terminal,<br/>
+prices can be typed in local currency, and the buyer approves once in their own wallet.
 
 **[⬇ Download the APK](https://github.com/sabny1/tapdrop/releases/latest/download/tapdrop.apk)** &nbsp;·&nbsp; **[▶ Demo video](#demo-video)** &nbsp;·&nbsp; **[Try it in 5 minutes](#try-it-in-5-minutes)**
 
-Solana Pay · Mobile Wallet Adapter · Seeker Connect · NFC card emulation · CoinGecko API · Jupiter
+Solana Pay · Mobile Wallet Adapter · Seeker Connect · NFC card emulation · QR · CoinGecko API · Jupiter
 
 </div>
 
@@ -39,29 +39,40 @@ Solana Pay · Mobile Wallet Adapter · Seeker Connect · NFC card emulation · C
 
 ## What Tapdrop does
 
-Paying with crypto at a counter is still clumsy. The shop needs a QR stand or a terminal, the buyer has to hold the exact token the shop asks for, and nobody knows what 2.5 USDC is in local money. Tapdrop turns it into a tap between two phones.
+Paying with crypto at a counter is still clumsy. The shop needs a printed QR stand or a terminal, the buyer has to hold the exact token the shop asks for, and nobody knows what 2.5 USDC is in local money. Tapdrop turns it into a tap, or a scan, between two phones.
 
 - **The merchant's phone is the terminal.** On **Receive**, type a price in USDC or in the local currency (tap the unit to switch; CoinGecko's rate turns it into the USDC to charge), add an optional note and tap **Charge**. The phone now answers NFC like a payment tag: no card reader needed. The same charge is also on screen as a QR code, for a phone that won't connect or a wallet that scans Solana Pay. An NFC sticker works too, with a fixed amount or without one.
 - **The buyer approves once.** On **Pay**, tap **Tap to pay** and hold the phones back to back, or tap **Scan QR**. Tapdrop shows the price in USDC and in local money, the buyer picks what to pay with and approves one transaction in their wallet. On mainnet that can be SOL, SKR, JUP, BONK or any other liquid SPL token: once CoinGecko confirms the token is liquid, the same transaction swaps it into exactly the USDC the merchant asked for.
 - **Settled in seconds, in USDC.** The merchant's screen flips to **Payment received** as soon as the transfer is confirmed on-chain. Both phones get a notification and a receipt in **History**.
-- **Around it:** a History tab with receipts, an Assets page with live CoinGecko prices and charts, and a 1% merchant fee collected inside the same transaction (see [Business model](#business-model)).
+- **Set up in seconds:** three short slides on first launch, then your name or store name and your local currency (14 to choose from). Both can be changed later in **Profile**.
+- **Around it:** a History tab with receipts, and an Assets page with live CoinGecko prices and charts, the 24h change in dollars and in your currency, and a **Hide** button for when someone is looking over your shoulder. A 1% merchant fee is collected inside the same transaction (see [Business model](#business-model)).
 
 **Why it only makes sense on a phone:** the tap is NFC (reader mode on the buyer's phone, card emulation on the merchant's), the keys stay in the wallet app on the device (Mobile Wallet Adapter, Seed Vault on Seeker), and the result arrives as a phone notification.
 
 ## Screenshots
 
+Real screens from a 3,000 IDR payment on mainnet.
+
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/1-pay.png" width="200" alt="Pay tab" /></td>
-    <td align="center"><img src="docs/screenshots/2-confirm-payment.png" width="200" alt="Confirm payment screen" /></td>
-    <td align="center"><img src="docs/screenshots/3-receive.png" width="200" alt="Receive tab" /></td>
-    <td align="center"><img src="docs/screenshots/4-receipt.png" width="200" alt="Receipt in History" /></td>
+    <td align="center"><img src="docs/screenshots/3-receive.png" width="220" alt="Receive tab with a price in rupiah" /></td>
+    <td align="center"><img src="docs/screenshots/5-qr.png" width="220" alt="Merchant screen ready to tap, with a QR code" /></td>
+    <td align="center"><img src="docs/screenshots/1-pay.png" width="220" alt="Pay tab with Tap to pay and Scan QR" /></td>
   </tr>
   <tr>
-    <td align="center"><b>Pay</b><br/>balance, then Tap to pay</td>
-    <td align="center"><b>Confirm payment</b><br/>USDC + local price, pick a token</td>
-    <td align="center"><b>Receive</b><br/>the merchant's keypad</td>
-    <td align="center"><b>Receipt</b><br/>from History, with an Explorer link</td>
+    <td align="center"><b>Receive</b><br/>price in local currency</td>
+    <td align="center"><b>Ready to tap</b><br/>NFC, or scan the code</td>
+    <td align="center"><b>Pay</b><br/>Tap to pay or Scan QR</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/2-confirm-payment.png" width="220" alt="Confirm payment screen paying with SOL" /></td>
+    <td align="center"><img src="docs/screenshots/4-receipt.png" width="220" alt="Payment received on the merchant phone" /></td>
+    <td align="center"><img src="docs/screenshots/6-assets.png" width="220" alt="Assets page with the Hide button" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Confirm payment</b><br/>pay with SOL, swapped to USDC</td>
+    <td align="center"><b>Payment received</b><br/>99% to the merchant, 1% fee</td>
+    <td align="center"><b>Assets</b><br/>live prices, Hide balances</td>
   </tr>
 </table>
 
@@ -74,7 +85,7 @@ Paying with crypto at a counter is still clumsy. The shop needs a QR stand or a 
 
 ```mermaid
 flowchart LR
-    A["Install<br/>tapdrop.apk"] --> B["Wallet with a little SOL<br/>+ USDC, SOL or SKR"] --> C["Connect<br/>in Tapdrop"] --> D["Charge on Receive,<br/>tap and pay on Pay"] --> E["Receipt<br/>in History"]
+    A["Install<br/>tapdrop.apk"] --> B["Wallet with a little SOL<br/>+ USDC, SOL or SKR"] --> C["Connect<br/>in Tapdrop"] --> D["Charge on Receive,<br/>tap or scan on Pay"] --> E["Receipt<br/>in History"]
 ```
 
 ### What you need
@@ -98,12 +109,12 @@ This is mainnet, so keep it small. Put about 0.01 SOL on the buyer's wallet for 
 
 ### 3. Connect
 
-Open Tapdrop and, after the short intro:
+Open Tapdrop. After the short intro:
 
 - on a **Seeker**, tap **Continue with Seeker** (Seed Vault Wallet), or **Use another wallet**;
 - on **other phones**, tap **Connect wallet**. Android asks which wallet to use if you have more than one.
 
-Approve the connection in your wallet; it shows **Tapdrop** with a link to this repository. Tapdrop opens on **Pay** with **MAINNET** in the header. Tapdrop never sees your private keys.
+Approve the connection in your wallet; it shows **Tapdrop**. On first launch, swipe through the three slides, enter your name or store name and pick your local currency, then allow the camera (for **Scan QR**) and notifications (for payment alerts). Both permissions are optional. Tapdrop opens on **Pay** with **MAINNET** in the header, and never sees your private keys.
 
 ### 4. Pay with two phones
 
@@ -111,9 +122,9 @@ Both phones need the APK and a connected wallet.
 
 | | Merchant phone | Buyer phone |
 |---|---|---|
-| 1 | **Receive** → type `1` → optionally **Add a note** → **Charge 1 USDC**. The screen says **Ready to tap**. | |
-| 2 | | **Pay** → **Tap to pay**, then hold the backs of the two phones together. |
-| 3 | Switches to **Invoice sent**. | **Confirm payment** shows the price in USDC and in local money, and the note. Under **Pay with**, pick **USDC**, or SOL or SKR to try a swap (the screen then shows **Max *token* spent**) → **Pay 1 USDC** → approve in the wallet. |
+| 1 | **Receive** → type `1` (tap the unit to type in local currency instead) → optionally **Add a note** → **Charge**. The screen says **Ready to tap** and shows a QR code. | |
+| 2 | | **Pay** → **Tap to pay**, then hold the backs of the two phones together. Or tap **Scan QR** and point the camera at the merchant's screen. |
+| 3 | After a tap, switches to **Invoice sent**. | **Confirm payment** shows the price in USDC and in local money, and the note. Under **Pay with**, pick **USDC**, or SOL or SKR to try a swap (the screen then shows **Max *token* spent**) → **Pay 1 USDC** → approve in the wallet. |
 | 4 | **Payment received**: **+0.99 USDC**, **Charged 1 USDC**, **Tapdrop fee (1%) 0.01 USDC**, and a notification. | **Payment successful**, and a notification. |
 
 Both payments then appear in **History**. Tap one for its receipt and **View on Solana Explorer ↗**.
@@ -403,7 +414,7 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 | Path | What's in it |
 |---|---|
 | `src/app/` | Routes (Expo Router): login, the Pay, Receive, History and Profile tabs, Assets, the coin page, the receipt |
-| `src/screens/` | `BuyerScreen` (Pay), `MerchantScreen` (Receive), `HistoryScreen` and `HistoryDetailScreen`, `ProfileScreen`, `AssetsScreen` and `AssetDetailScreen`, `LoginScreen` |
+| `src/screens/` | `BuyerScreen` (Pay), `MerchantScreen` (Receive), `HistoryScreen` and `HistoryDetailScreen`, `ProfileScreen`, `AssetsScreen` and `AssetDetailScreen`, `LoginScreen`, `OnboardingScreen` |
 | `src/components/app-providers.tsx` | React Query and `MobileWalletProvider` (official template) |
 | `src/session.tsx` | Signed-in wallet, balances, login and logout |
 | `src/wallet.ts`, `src/walletCache.ts` | MWA authorize, sign and send, Seeker Connect, the account guard, the encrypted session |
@@ -417,7 +428,7 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 | `src/history.ts`, `src/historyNotes.ts` | History read from the chain, and store names and notes saved on the phone |
 | `src/nfc.ts` | NFC reader mode on Pay, and sticker writing |
 | `src/components/QrScanner.tsx`, `src/components/QrCode.tsx` | The camera scanner on Pay and the QR code on Receive |
-| `src/currency.ts` | The local currency picked in Profile |
+| `src/currency.ts`, `src/profile.ts` | The local currency, the name, first-launch setup and Hide balances |
 | `src/notifications.ts` | Local payment notifications |
 | `src/config.ts` | Network, USDC mints, RPC, proxy, fee wallet, swap limits |
 | `src/errors.ts`, `src/money.ts` | Friendly error messages; money and local-currency formatting |
@@ -438,9 +449,9 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 - Static stickers, which have no amount, aren't watched. Those payments only appear in History.
 - Once the wallet is open, the payment can't be cancelled from Tapdrop; reject it in the wallet.
 - Tapdrop pays Solana Pay **transfer requests** in USDC only. The `memo` parameter of other apps' links is ignored.
-- The first time you connect a wallet, three short slides introduce the app and you set your name and local currency (both editable later in **Profile**). Tapdrop then asks for the camera (**Scan QR**) and for notifications (payment alerts). You can say no: **Scan QR** asks again when you open it, and tapping needs neither. The camera only reads the code; nothing is recorded.
+- **Scan QR** needs the camera. If you say no at setup, it asks again when you open it; tapping needs no camera. The camera only reads the code, and nothing is recorded.
 - Token-2022 tokens can't be used to pay, although the Assets page shows them.
-- A price typed in local currency is converted once, when the charge is made: the buyer is charged that USDC amount, even if the rate moves afterwards. The local currency is chosen in **Profile** (SGD by default).
+- A price typed in local currency is converted once, when the charge is made: the buyer is charged that USDC amount, even if the rate moves afterwards. The local currency is chosen at setup or in **Profile** (SGD until you pick one).
 - On mainnet, a very long Jupiter route can exceed Solana's transaction size limit; Tapdrop doesn't cap the route size yet.
 
 **Next:**

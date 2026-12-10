@@ -314,6 +314,42 @@ export function CoinGeckoCredit({ style }: { style?: StyleProp<ViewStyle> }) {
   );
 }
 
+/**
+ * Panah atas / bawah yang digambar dari View. Karakter panah teks tampil rusak (mirip koma) di font bawaan
+ * sebagian HP, mis. TECNO, jadi jangan diganti dengan karakter lagi.
+ */
+export function Arrow({ down, color, size = 18 }: { down?: boolean; color: string; size?: number }) {
+  const head = size * 0.46;
+  return (
+    <View style={{ width: size, height: size, transform: [{ rotate: down ? '180deg' : '0deg' }] }}>
+      <View
+        style={{
+          position: 'absolute',
+          left: (size - head) / 2,
+          top: size * 0.14,
+          width: head,
+          height: head,
+          borderTopWidth: 2,
+          borderLeftWidth: 2,
+          borderColor: color,
+          transform: [{ rotate: '45deg' }],
+        }}
+      />
+      <View
+        style={{
+          position: 'absolute',
+          left: size / 2 - 1,
+          top: size * 0.1,
+          width: 2,
+          height: size * 0.8,
+          borderRadius: 1,
+          backgroundColor: color,
+        }}
+      />
+    </View>
+  );
+}
+
 export function SectionLabel({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <View style={s.sectionRow}>

@@ -9,7 +9,7 @@ import { useHistoryNotes, type PaymentNote } from '../historyNotes';
 import { clockTime, dayLabel, localMoney, usdcAmount } from '../money';
 import { usePullToRefresh } from '../pullToRefresh';
 import { useSession } from '../session';
-import { Button, Card, CoinGeckoCredit, ErrorBanner, SectionLabel, colors, shortAddress, styles } from '../ui';
+import { Arrow, Button, Card, CoinGeckoCredit, ErrorBanner, SectionLabel, colors, shortAddress, styles } from '../ui';
 
 /** Riwayat yang lebih tua dari ini dimuat ulang saat tab dibuka lagi (mis. ada bayaran masuk lewat stiker). */
 const STALE_MS = 15_000;
@@ -62,11 +62,14 @@ function byDay(entries: HistoryEntry[], now: number) {
 
 /** Ikon arah: masuk (hijau), keluar, atau gagal. */
 function DirectionBadge({ entry }: { entry: HistoryEntry }) {
-  const glyph = entry.failed ? '!' : entry.direction === 'in' ? '↓' : '↑';
   const color = entry.failed ? colors.warn : entry.direction === 'in' ? colors.positive : colors.text;
   return (
     <View style={s.badge} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-      <Text style={[s.badgeGlyph, { color }]}>{glyph}</Text>
+      {entry.failed ? (
+        <Text style={[s.badgeGlyph, { color }]}>!</Text>
+      ) : (
+        <Arrow down={entry.direction === 'in'} color={color} />
+      )}
     </View>
   );
 }

@@ -15,6 +15,7 @@
       },
       "env": {
         "EXPO_PUBLIC_CLUSTER": "mainnet",
+        "EXPO_PUBLIC_APP_URL": "https://www.tapdrop.web.id",
         "EXPO_PUBLIC_API_PROXY_URL": "https://tapdrop-proxy.tapdrop.workers.dev",
         "EXPO_PUBLIC_FEE_WALLET": "ExDgxvaAMG4rtt86pjRcufiTW31SVpwSyaQ2QGcui83T"
       }
@@ -23,6 +24,7 @@
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_CLUSTER": "mainnet",
+        "EXPO_PUBLIC_APP_URL": "https://www.tapdrop.web.id",
         "EXPO_PUBLIC_API_PROXY_URL": "https://tapdrop-proxy.tapdrop.workers.dev",
         "EXPO_PUBLIC_FEE_WALLET": "ExDgxvaAMG4rtt86pjRcufiTW31SVpwSyaQ2QGcui83T"
       }
