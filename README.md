@@ -78,8 +78,7 @@ Real screens from a 3,000 IDR payment on mainnet.
 
 ## Demo video
 
-▶ **Demo video (under 3 minutes): link added with the submission.**
-<!-- TODO before submitting: replace the line above with the public video link. -->
+▶ **[Watch the demo video on X](https://x.com/Tapdrop_/status/2130992418338324793)** (under 3 minutes): a real payment on mainnet, by NFC tap and by QR code.
 
 ## Try it in 5 minutes
 
