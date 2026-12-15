@@ -9,6 +9,10 @@
   "name": "tapdrop-proxy",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
+  // Daftar toko merchant. Durable Object berbasis SQLite tersedia di paket Free, dan dibuat
+  // otomatis oleh `wrangler deploy` (tidak ada yang perlu dibuat lebih dulu).
+  "durable_objects": { "bindings": [{ "name": "STORES", "class_name": "Stores" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Stores"] }],
   "vars": {
     // "demo" untuk key CoinGecko gratis, "pro" untuk key Pro/Analyst. Kalau salah, proxy pindah server
     // sendiri; yang terbuang cuma panggilan pertama di tiap isolate (dan yang berjalan bersamaan).

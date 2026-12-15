@@ -61,6 +61,11 @@ const ROUTES = new Map([
   ['/coingecko/simple/token_price/solana', { method: 'GET', handle: tokenPrice }],
   ['/jupiter/quote', { method: 'GET', handle: jupiterQuote }],
   ['/jupiter/swap-instructions', { method: 'POST', handle: swapInstructions }],
+  // Daftar toko merchant (disimpan di Durable Object `Stores`, di bawah).
+  ['/stores', { method: 'GET', handle: stores }],
+  ['/stores/mine', { method: 'GET', handle: stores }],
+  ['/stores/save', { method: 'POST', handle: stores }],
+  ['/stores/remove', { method: 'POST', handle: stores }],
 ]);
 
 // Endpoint on-chain CoinGecko (halaman Assets) menaruh alamat di path, jadi dicocokkan per awalan.
@@ -442,6 +447,140 @@ async function jupiter(pathAndQuery, init, env, client) {
   // Tanpa key Jupiter tetap menjawab, tapi batasnya kecil dan IP Cloudflare dipakai bersama.
   if (env.JUPITER_API_KEY) headers['x-api-key'] = env.JUPITER_API_KEY;
   return respond(await upstream(JUPITER + pathAndQuery, { ...init, headers }), 'no-store');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Daftar toko
+//
+// Satu toko per wallet. Pendaftaran pertama ditandatangani wallet merchant (ed25519) dan sekalian
+// menitipkan key acak dari HP itu; perubahan berikutnya (termasuk buka/tutup) cukup pakai key itu,
+// jadi wallet tidak perlu dibuka tiap kali. Yang disimpan cuma hash key-nya.
+
+const STORE_TYPES = new Set(['food', 'grocery', 'fashion', 'services', 'other']);
+const STORE_KEY = /^[0-9a-f]{64}$/;
+const MAX_STORES = 500;
+const MAX_STORE_BODY_BYTES = 4096;
+/** Tanda tangan pendaftaran cuma berlaku sekitar waktu dibuat. */
+const SIGN_WINDOW_MS = 10 * 60_000;
+
+async function stores(_query, request, env) {
+  if (!env.STORES) return error(503, 'The store list isn\u2019t available yet');
+  let body;
+  if (request.method === 'POST') {
+    body = await readBody(request, MAX_STORE_BODY_BYTES);
+    if (body === null) return error(413, 'Request too large');
+  }
+  const url = new URL(request.url);
+  const object = env.STORES.get(env.STORES.idFromName('all'));
+  return object.fetch(`https://stores${url.pathname}${url.search}`, { method: request.method, body });
+}
+
+/** Satu-satunya tempat daftar toko disimpan (didaftarkan di wrangler.jsonc). */
+export class Stores {
+  constructor(state) {
+    this.storage = state.storage;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === '/stores') {
+      const all = await this.storage.list({ prefix: 'store:', limit: MAX_STORES });
+      const list = [];
+      for (const [key, record] of all) list.push(await publicStore(key.slice('store:'.length), record));
+      return json(200, { stores: list });
+    }
+    if (url.pathname === '/stores/mine') {
+      const wallet = url.searchParams.get('wallet') ?? '';
+      if (!ADDRESS.test(wallet)) return error(400, 'Invalid wallet');
+      const record = await this.storage.get(`store:${wallet}`);
+      return json(200, { store: record ? await publicStore(wallet, record) : null });
+    }
+
+    let body;
+    try {
+      body = JSON.parse(await request.text());
+    } catch {
+      return error(400, 'Invalid request');
+    }
+    const wallet = typeof body?.wallet === 'string' && ADDRESS.test(body.wallet) ? body.wallet : null;
+    if (!wallet || typeof body.key !== 'string' || !STORE_KEY.test(body.key)) return error(400, 'Invalid request');
+    const current = await this.storage.get(`store:${wallet}`);
+    const keyHash = await sha256(body.key);
+
+    if (url.pathname === '/stores/remove') {
+      if (current && current.keyHash !== keyHash) return error(401, 'Sign with your wallet again');
+      await this.storage.delete(`store:${wallet}`);
+      return json(200, { ok: true });
+    }
+
+    const store = readStore(body.store);
+    if (!store) return error(400, 'Check the store details');
+    if (body.signature !== undefined) {
+      if (!(await signedByWallet(wallet, store.name, body.signedAt, body.signature))) {
+        return error(401, 'Wallet signature didn\u2019t match. Check the phone\u2019s date and time, then try again.');
+      }
+    } else if (current?.keyHash !== keyHash) {
+      return error(401, 'Sign with your wallet again');
+    }
+    if (!current && (await this.storage.list({ prefix: 'store:', limit: MAX_STORES })).size >= MAX_STORES) {
+      return error(503, 'The store list is full');
+    }
+    const record = { ...store, keyHash, updatedAt: Date.now() };
+    await this.storage.put(`store:${wallet}`, record);
+    return json(200, { store: await publicStore(wallet, record) });
+  }
+}
+
+/** Isian toko yang sudah dirapikan, atau null kalau ada yang tidak masuk akal. */
+function readStore(input) {
+  const text = (value, max) => {
+    if (typeof value !== 'string') return null;
+    const clean = value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, ' ').trim();
+    return clean && clean.length <= max ? clean : null;
+  };
+  const coordinate = (value, max) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= max;
+  const name = text(input?.name, 40);
+  const address = text(input?.address, 120);
+  if (!name || !address || !STORE_TYPES.has(input.type) || typeof input.open !== 'boolean') return null;
+  if (!coordinate(input.lat, 90) || !coordinate(input.lng, 180)) return null;
+  return { name, type: input.type, address, lat: input.lat, lng: input.lng, open: input.open };
+}
+
+/** Yang boleh dilihat siapa saja: tanpa alamat wallet dan tanpa hash key. */
+async function publicStore(wallet, { name, type, address, lat, lng, open }) {
+  return { id: (await sha256(wallet)).slice(0, 16), name, type, address, lat, lng, open };
+}
+
+/** Sama persis dengan storeMessage() di app (src/stores.ts). */
+async function signedByWallet(wallet, name, signedAt, signature) {
+  if (!Number.isSafeInteger(signedAt) || Math.abs(Date.now() - signedAt) > SIGN_WINDOW_MS) return false;
+  const message = `Tapdrop: register my store\nStore: ${name}\nWallet: ${wallet}\nTime: ${new Date(signedAt).toISOString()}`;
+  try {
+    const bytes = Uint8Array.from(atob(signature), (c) => c.charCodeAt(0));
+    const publicKey = await crypto.subtle.importKey('raw', base58Bytes(wallet), { name: 'Ed25519' }, false, ['verify']);
+    return await crypto.subtle.verify({ name: 'Ed25519' }, publicKey, bytes, new TextEncoder().encode(message));
+  } catch {
+    return false;
+  }
+}
+
+const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+/** Alamat Solana (base58) ke 32 byte. Hurufnya sudah diperiksa regex ADDRESS. */
+function base58Bytes(address) {
+  let number = 0n;
+  for (const char of address) number = number * 58n + BigInt(BASE58.indexOf(char));
+  const bytes = new Uint8Array(32);
+  for (let i = 31; i >= 0; i--) {
+    bytes[i] = Number(number & 255n);
+    number >>= 8n;
+  }
+  return bytes;
+}
+
+async function sha256(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // ---------------------------------------------------------------------------------------------

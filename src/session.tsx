@@ -9,6 +9,7 @@ import {
   loadWalletInfo,
   saveWalletInfo,
   signAndSend,
+  signText,
   type LoginMethod,
   type WalletInfo,
   type WalletSession,
@@ -34,6 +35,8 @@ type SessionValue = {
   logout: () => Promise<void>;
   /** Wallet menandatangani lalu mengirim transaksi (lihat wallet.ts). Mengembalikan signature. */
   signAndSend: (tx: VersionedTransaction, minContextSlot: number) => Promise<string>;
+  /** Tanda tangan teks oleh akun yang login (untuk mendaftarkan toko). */
+  signText: (message: string) => Promise<Uint8Array>;
 };
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -116,6 +119,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     (tx: VersionedTransaction, minContextSlot: number) => signAndSend(wallet, info, tx, minContextSlot),
     [wallet, info],
   );
+  const sign = useCallback(
+    (message: string) => {
+      if (!publicKey) return Promise.reject(new Error('Connect a wallet first.'));
+      return signText(wallet, info, publicKey, message);
+    },
+    [wallet, info, publicKey],
+  );
 
   const session = useMemo<WalletSession | null>(
     () =>
@@ -127,8 +137,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const balanceError = balances.error ? friendlyError(balances.error) : null;
 
   const value = useMemo(
-    () => ({ status, session, tokens, balanceError, refreshBalances, login, logout, signAndSend: send }),
-    [status, session, tokens, balanceError, refreshBalances, login, logout, send],
+    () => ({ status, session, tokens, balanceError, refreshBalances, login, logout, signAndSend: send, signText: sign }),
+    [status, session, tokens, balanceError, refreshBalances, login, logout, send, sign],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

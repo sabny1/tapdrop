@@ -61,6 +61,8 @@ export const SWAP_ENABLED = CLUSTER === 'mainnet';
  * langsung tanpa key: cukup untuk development, tapi batas permintaannya kecil.
  */
 const API_PROXY_URL = (process.env.EXPO_PUBLIC_API_PROXY_URL || '').trim().replace(/\/+$/, '');
+/** Daftar toko cuma ada di proxy; kosong = fiturnya tidak tersedia di build ini. */
+export const STORES_URL = API_PROXY_URL ? `${API_PROXY_URL}/stores` : '';
 export const COINGECKO_BASE_URL = API_PROXY_URL
   ? `${API_PROXY_URL}/coingecko`
   : 'https://api.coingecko.com/api/v3';

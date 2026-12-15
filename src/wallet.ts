@@ -203,27 +203,54 @@ export async function signAndSend(
   const expected = tx.message.staticAccountKeys[0];
   const authToken = store.$authToken.get();
   return transact(async (wallet) => {
-    let result: AuthorizationResult | null = null;
-    if (authToken) {
-      try {
-        result = await wallet.authorize({ chain, identity, auth_token: authToken });
-      } catch (e) {
-        // Token lama ditolak (mis. izin dicabut di wallet): minta izin baru sekali.
-        if ((e as { code?: unknown })?.code !== AUTHORIZATION_FAILED) throw e;
-      }
-    }
-    result ??= await wallet.authorize({ chain, identity });
-    const authorization = toAuthorization(result, expected);
-    const signer = authorization.selectedAccount.address;
-    if (!signer.equals(expected)) {
-      throw new Error(
-        `The active wallet account (${short(signer)}) doesn’t match the one in Tapdrop (${short(expected)}). ` +
-          'Switch accounts in your wallet, or log out and connect again.',
-      );
-    }
-    // Token baru dari wallet. Jangan hidupkan lagi sesi yang sudah logout selama wallet terbuka.
-    if (authToken && store.$authToken.get() === authToken) await store.persist(authorization);
+    await authorizeAs(wallet, { store, chain, identity }, authToken, expected);
     const [signature] = await wallet.signAndSendTransactions({ transactions: [tx], minContextSlot });
     return signature;
   }, associationFor(info));
+}
+
+/** Wallet menandatangani teks (bukan transaksi, tidak ada dana yang bergerak). Mengembalikan 64 byte. */
+export async function signText(
+  { store, chain, identity }: WalletContext,
+  info: WalletInfo | null,
+  expected: PublicKey,
+  message: string,
+): Promise<Uint8Array> {
+  const authToken = store.$authToken.get();
+  return transact(async (wallet) => {
+    const address = await authorizeAs(wallet, { store, chain, identity }, authToken, expected);
+    const [signed] = await wallet.signMessages({ addresses: [address], payloads: [Buffer.from(message, 'utf8')] });
+    // Wallet mengembalikan pesan + tanda tangan (atau tanda tangannya saja): 64 byte terakhir.
+    return signed.slice(-64);
+  }, associationFor(info));
+}
+
+/** Minta izin dengan auth token tersimpan dan pastikan akunnya `expected`. Mengembalikan alamat (base64). */
+async function authorizeAs(
+  wallet: Web3MobileWallet,
+  { store, chain, identity }: WalletContext,
+  authToken: string | undefined,
+  expected: PublicKey,
+) {
+  let result: AuthorizationResult | null = null;
+  if (authToken) {
+    try {
+      result = await wallet.authorize({ chain, identity, auth_token: authToken });
+    } catch (e) {
+      // Token lama ditolak (mis. izin dicabut di wallet): minta izin baru sekali.
+      if ((e as { code?: unknown })?.code !== AUTHORIZATION_FAILED) throw e;
+    }
+  }
+  result ??= await wallet.authorize({ chain, identity });
+  const authorization = toAuthorization(result, expected);
+  const signer = authorization.selectedAccount.address;
+  if (!signer.equals(expected)) {
+    throw new Error(
+      `The active wallet account (${short(signer)}) doesn’t match the one in Tapdrop (${short(expected)}). ` +
+        'Switch accounts in your wallet, or log out and connect again.',
+    );
+  }
+  // Token baru dari wallet. Jangan hidupkan lagi sesi yang sudah logout selama wallet terbuka.
+  if (authToken && store.$authToken.get() === authToken) await store.persist(authorization);
+  return authorization.selectedAccount.addressBase64;
 }

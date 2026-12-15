@@ -46,6 +46,7 @@ Paying with crypto at a counter is still clumsy. The shop needs a printed QR sta
 - **Settled in seconds, in USDC.** The merchant's screen flips to **Payment received** as soon as the transfer is confirmed on-chain. Both phones get a notification and a receipt in **History**.
 - **Set up in seconds:** three short slides on first launch, then your name or store name and your local currency (14 to choose from). Both can be changed later in **Profile**.
 - **Around it:** a History tab with receipts, and an Assets page with live CoinGecko prices and charts, the 24h change in dollars and in your currency, and a **Hide** button for when someone is looking over your shoulder. A 1% merchant fee is collected inside the same transaction (see [Business model](#business-model)).
+- **Find a shop that takes it:** a merchant lists a fixed store (name, what they sell, address and the spot on the map) under **Profile → My store**, and switches it **Open** or **Closed**. Buyers see **Nearby merchants** (on **Pay** or in **Profile**), sorted by distance, with directions in Google Maps.
 
 **Why it only makes sense on a phone:** the tap is NFC (reader mode on the buyer's phone, card emulation on the merchant's), the keys stay in the wallet app on the device (Mobile Wallet Adapter, Seed Vault on Seeker), and the result arrives as a phone notification.
 
@@ -213,6 +214,7 @@ flowchart LR
 - **No backend database and no custom on-chain program.** Payments are standard SPL token transfers, History is read from the chain, and store names and notes stay on the phone.
 - **Two small native Android modules** (Expo Modules API): `modules/tap-terminal` (card emulation) and `modules/wallet-detect` (finds installed wallets and verifies wallet links).
 - **One proxy** (`proxy/worker.js`) keeps the CoinGecko and Jupiter API keys off the phone.
+- **Store list:** the same Worker keeps the stores in a Cloudflare Durable Object (SQLite, available on the free plan). The list is public: name, type, address, location and open or closed. It never includes wallet addresses, and a buyer's location stays on their phone.
 
 ## Business model
 
@@ -285,6 +287,7 @@ CoinGecko turns crypto amounts into prices people understand, and on mainnet bui
 - **Mobile Wallet Adapter, connect:** login is an MWA `authorize` on `solana:mainnet` (`solana:devnet` on a devnet build). The session is cached encrypted with `expo-secure-store`, so you stay signed in. **Log out** clears it.
 - **Mobile Wallet Adapter, sign:** each payment reopens the wallet with the saved auth token (and asks for a fresh authorization if the wallet rejects it), then calls `signAndSendTransactions` once with `minContextSlot`. The wallet signs and broadcasts; Tapdrop never holds a private key.
 - **Account guard:** if the wallet answers with a different account than the one signed in to Tapdrop, nothing is sent and Tapdrop asks you to switch accounts.
+- **Mobile Wallet Adapter, sign message:** listing a store is signed by the merchant's wallet (`signMessages`), so nobody else can list or change a store for that wallet. No funds move. After that, changes such as open or closed use a random key kept on that phone.
 - **Seeker Connect:** on a Seeker, **Continue with Seeker** opens Seed Vault Wallet directly through the Solana Mobile App Link `https://connect.solanamobile.com`, passed to MWA as its `baseUri`, with no wallet chooser. `modules/wallet-detect` first checks that Android resolves this link to an installed MWA wallet, so it never opens a browser. The wallet's own App Link is remembered, so later payments reopen the same wallet.
 - **Seed Vault:** on a Seeker, keys stay in Seed Vault and every payment is approved in Seed Vault Wallet.
 - **NFC both ways:** the merchant phone becomes a payment tag with Android Host Card Emulation (AID `D2760000850101`, an NFC Forum Type 4 tag). The buyer's phone reads it in NFC reader mode, which `react-native-nfc-manager` also uses to read and write stickers.
@@ -428,6 +431,7 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 | `src/nfc.ts` | NFC reader mode on Pay, and sticker writing |
 | `src/components/QrScanner.tsx`, `src/components/QrCode.tsx` | The camera scanner on Pay and the QR code on Receive |
 | `src/currency.ts`, `src/profile.ts` | The local currency, the name, first-launch setup and Hide balances |
+| `src/stores.ts`, `src/screens/MyStoreScreen.tsx`, `StoresScreen.tsx` | The store list: listing a store, open or closed, nearby merchants |
 | `src/notifications.ts` | Local payment notifications |
 | `src/config.ts` | Network, USDC mints, RPC, proxy, fee wallet, swap limits |
 | `src/errors.ts`, `src/money.ts` | Friendly error messages; money and local-currency formatting |
@@ -449,6 +453,7 @@ Each build runs on one network, set by `EXPO_PUBLIC_CLUSTER` when it is built. T
 - Once the wallet is open, the payment can't be cancelled from Tapdrop; reject it in the wallet.
 - Tapdrop pays Solana Pay **transfer requests** in USDC only. The `memo` parameter of other apps' links is ignored.
 - **Scan QR** needs the camera. If you say no at setup, it asks again when you open it; tapping needs no camera. The camera only reads the code, and nothing is recorded.
+- Stores are not verified: anyone with a wallet can list one, anywhere, one per wallet. **Nearby merchants** asks for location only to sort by distance; without it the list is sorted by name.
 - Token-2022 tokens can't be used to pay, although the Assets page shows them.
 - A price typed in local currency is converted once, when the charge is made: the buyer is charged that USDC amount, even if the rate moves afterwards. The local currency is chosen at setup or in **Profile** (SGD until you pick one).
 - On mainnet, a very long Jupiter route can exceed Solana's transaction size limit; Tapdrop doesn't cap the route size yet.

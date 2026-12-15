@@ -619,6 +619,13 @@ export function BuyerScreen() {
           value={loading ? '…' : fmt(usdcBalance)}
         />
         <ListRow
+          icon="net"
+          title="Nearby merchants"
+          subtitle="Find stores that take Tapdrop"
+          chevron
+          onPress={() => router.push('/stores')}
+        />
+        <ListRow
           icon="wallet"
           title="Wallet"
           value={wallet ? shortAddress(wallet.toBase58()) : '—'}

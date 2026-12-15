@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 /**
  * Nama pengguna / toko dan penanda "pengenalan sudah dilihat". Cuma disimpan di HP ini (AsyncStorage),
- * tidak dikirim ke mana pun selain sebagai label di tagihan yang dibuat pengguna sendiri.
+ * tidak dikirim ke mana pun selain sebagai label di tagihan yang dibuat pengguna sendiri, dan sebagai isian
+ * awal nama toko (baru terkirim kalau merchant mendaftarkan tokonya).
  */
 const NAME_KEY = 'tapdrop.name.v1';
 const ONBOARDED_KEY = 'tapdrop.onboarded.v1';

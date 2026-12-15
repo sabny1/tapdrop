@@ -167,6 +167,8 @@ function AppStack({ target }: { target: Target }) {
           <Stack.Screen name="(tabs)" />
           {/* Satu salinan per halaman (Assets, satu koin, atau satu struk): ketukan ganda tidak membuka dua kali. */}
           <Stack.Screen name="assets/index" options={PUSHED_OPTIONS} dangerouslySingular />
+          <Stack.Screen name="my-store" options={PUSHED_OPTIONS} dangerouslySingular />
+          <Stack.Screen name="stores" options={PUSHED_OPTIONS} dangerouslySingular />
           <Stack.Screen name="assets/[id]" options={PUSHED_OPTIONS} dangerouslySingular />
           <Stack.Screen name="history/[signature]" options={PUSHED_OPTIONS} dangerouslySingular />
         </Stack.Protected>

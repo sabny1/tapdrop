@@ -196,6 +196,24 @@ export function ProfileScreen() {
       {localRate ? <CoinGeckoCredit /> : null}
       <ErrorBanner message={balanceError} />
 
+      <SectionLabel>Stores</SectionLabel>
+      <Card style={{ padding: 8, gap: 2 }}>
+        <ListRow
+          icon="net"
+          title="Nearby merchants"
+          subtitle="Stores that take Tapdrop"
+          chevron
+          onPress={() => router.push('/stores')}
+        />
+        <ListRow
+          icon="link"
+          title="My store"
+          subtitle="List your store and set it open or closed"
+          chevron
+          onPress={() => router.push('/my-store')}
+        />
+      </Card>
+
       <SectionLabel>Account</SectionLabel>
       <Card style={{ padding: 8, gap: 2 }}>
         <ListRow
